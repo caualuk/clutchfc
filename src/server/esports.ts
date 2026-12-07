@@ -1,0 +1,142 @@
+import 'server-only'
+import { PLAYERS, TEAMS } from '@/data/game'
+import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '@/data/types'
+import { hasPandaScore, ps, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
+
+const mapTeam = (t: PSTeam | undefined): EsportsTeam | null => (t ? { id: t.id, name: t.name, acronym: t.acronym, logo: t.image_url } : null)
+
+function mapMatch(m: PSMatch): EsportsMatch {
+  const [a, b] = [m.opponents[0]?.opponent, m.opponents[1]?.opponent]
+  const score = (t?: PSTeam) => (t ? (m.results.find((r) => r.team_id === t.id)?.score ?? 0) : 0)
+  const stream = m.streams_list?.find((s) => s.main)?.raw_url ?? m.streams_list?.[0]?.raw_url ?? null
+  return {
+    id: m.id,
+    name: m.name,
+    status: m.status,
+    beginAt: m.begin_at ?? m.scheduled_at,
+    bestOf: m.number_of_games,
+    teams: [mapTeam(a), mapTeam(b)],
+    score: [score(a), score(b)],
+    winnerId: m.winner_id,
+    league: m.league?.name ?? '',
+    leagueLogo: m.league?.image_url ?? null,
+    tournament: m.tournament?.name ?? '',
+    serie: m.serie?.full_name ?? m.serie?.name ?? '',
+    stream,
+  }
+}
+
+function mapTournament(t: PSTournament, status: EsportsTournament['status']): EsportsTournament {
+  return {
+    id: t.id,
+    name: t.name,
+    league: t.league?.name ?? '',
+    leagueLogo: t.league?.image_url ?? null,
+    serie: t.serie?.full_name ?? '',
+    tier: t.tier,
+    prizepool: t.prizepool,
+    beginAt: t.begin_at,
+    endAt: t.end_at,
+    teams: (t.teams ?? []).map((x) => mapTeam(x)!),
+    status,
+  }
+}
+
+/** calendário de demonstração gerado a partir do catálogo fictício */
+function demoFeed(): EsportsFeed {
+  const t = TEAMS.map((x) => ({ id: x.id, name: x.name, acronym: x.tag, logo: null }))
+  const now = Date.now()
+  const mk = (i: number, a: number, b: number, status: EsportsMatch['status'], offsetH: number, score: [number, number] = [0, 0]): EsportsMatch => ({
+    id: `demo-${i}`,
+    name: `${t[a].name} vs ${t[b].name}`,
+    status,
+    beginAt: new Date(now + offsetH * 3600_000).toISOString(),
+    bestOf: 3,
+    teams: [t[a], t[b]],
+    score,
+    winnerId: status === 'finished' ? (score[0] > score[1] ? t[a].id : t[b].id) : null,
+    league: 'Clutch League',
+    leagueLogo: null,
+    tournament: 'Major Season (demo)',
+    serie: 'Temporada 2026',
+    stream: null,
+  })
+  return {
+    source: 'demo',
+    fetchedAt: now,
+    running: [mk(1, 0, 7, 'running', -0.5, [1, 0])],
+    upcoming: [mk(2, 1, 6, 'not_started', 2), mk(3, 2, 5, 'not_started', 5), mk(4, 3, 4, 'not_started', 26)],
+    past: [mk(5, 0, 3, 'finished', -20, [2, 1]), mk(6, 5, 6, 'finished', -24, [0, 2]), mk(7, 1, 2, 'finished', -30, [2, 0])],
+    tournaments: [
+      {
+        id: 'demo-t1',
+        name: 'Major Season (demo)',
+        league: 'Clutch League',
+        leagueLogo: null,
+        serie: 'Temporada 2026',
+        tier: 's',
+        prizepool: '1,000,000 United States Dollar',
+        beginAt: new Date(now - 3 * 86400_000).toISOString(),
+        endAt: new Date(now + 9 * 86400_000).toISOString(),
+        teams: t,
+        status: 'running',
+      },
+    ],
+  }
+}
+
+export async function getEsports(): Promise<EsportsFeed> {
+  if (!hasPandaScore()) return demoFeed()
+  try {
+    const [running, upcoming, past, tRunning, tUpcoming] = await Promise.all([
+      ps<PSMatch[]>('/csgo/matches/running', { per_page: 20 }, 60),
+      ps<PSMatch[]>('/csgo/matches/upcoming', { per_page: 30, sort: 'begin_at' }, 300),
+      ps<PSMatch[]>('/csgo/matches/past', { per_page: 30, sort: '-begin_at' }, 600),
+      ps<PSTournament[]>('/csgo/tournaments/running', { per_page: 20 }, 900),
+      ps<PSTournament[]>('/csgo/tournaments/upcoming', { per_page: 10 }, 1800),
+    ])
+    const onlyTeams = (m: PSMatch) => m.opponents.length === 2
+    return {
+      source: 'pandascore',
+      fetchedAt: Date.now(),
+      running: running.filter(onlyTeams).map(mapMatch),
+      upcoming: upcoming.filter(onlyTeams).map(mapMatch),
+      past: past.filter(onlyTeams).map(mapMatch),
+      tournaments: [...tRunning.map((t) => mapTournament(t, 'running')), ...tUpcoming.map((t) => mapTournament(t, 'upcoming'))],
+    }
+  } catch (e) {
+    console.warn('[esports] falha na PandaScore:', (e as Error).message)
+    return demoFeed()
+  }
+}
+
+/** estatísticas reais do jogador (plano Historical); null quando indisponível */
+export async function getPlayerStats(playerId: string): Promise<{ stats: { label: string; value: string }[] | null; note: string | null }> {
+  const p = PLAYERS.find((x) => x.id === playerId)
+  if (!p?.extId) return { stats: null, note: p?.role === 'COACH' ? 'Coach representa a comissão técnica do time.' : 'Jogador fictício (modo demonstração).' }
+  try {
+    const s = await ps<Record<string, unknown>>(`/csgo/players/${p.extId}/stats`, {}, 3600)
+    const totals = (s.stats as { totals?: Record<string, number>; per_game_averages?: Record<string, number> } | undefined) ?? {}
+    const avg = totals.per_game_averages ?? {}
+    const tot = totals.totals ?? {}
+    const rows = [
+      ['Mapas jogados', tot.games_played],
+      ['Kills', tot.kills],
+      ['Mortes', tot.deaths],
+      ['Assistências', tot.assists],
+      ['Headshots', tot.headshots],
+      ['ADR', avg.adr],
+      ['K/D', tot.kills && tot.deaths ? tot.kills / tot.deaths : undefined],
+      ['Rating', avg.hltv_game_rating ?? avg.rating],
+    ]
+      .filter(([, v]) => typeof v === 'number')
+      .map(([l, v]) => ({ label: l as string, value: (v as number).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) }))
+    return { stats: rows.length ? rows : null, note: rows.length ? null : 'A PandaScore não retornou estatísticas para este jogador.' }
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    return {
+      stats: null,
+      note: status === 401 || status === 403 ? 'Estatísticas detalhadas exigem o plano Historical da PandaScore.' : 'Estatísticas indisponíveis no momento.',
+    }
+  }
+}
