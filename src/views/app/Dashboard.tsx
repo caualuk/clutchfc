@@ -113,10 +113,16 @@ export default function Dashboard() {
                   </div>
                   <div className="text-center">
                     <div className="font-display text-lg font-black tabular">
-                      {m.round ? `${m.scoreA} : ${m.scoreB}` : 'vs'}
+                      {m.status === 'upcoming' ? 'vs' : `${m.mapsA} : ${m.mapsB}`}
                     </div>
                     <div className="font-mono text-[10px] text-dim">
-                      {fmt(m.oddA)} · {m.map} · {fmt(m.oddB)}
+                      {m.status === 'live' && m.map
+                        ? m.scoreA + m.scoreB > 0
+                          ? `${m.map} ${m.scoreA}-${m.scoreB}`
+                          : m.map
+                        : m.status === 'upcoming' && m.beginAt
+                          ? new Date(m.beginAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+                          : `${fmt(m.oddA)} · MD${m.bestOf} · ${fmt(m.oddB)}`}
                     </div>
                   </div>
                   <div className="flex w-24 items-center justify-end gap-2 text-sm font-bold">

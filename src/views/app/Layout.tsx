@@ -30,7 +30,12 @@ export function useCountdown(endsAt: number | null) {
   }, [endsAt])
   if (!endsAt) return null
   const s = Math.max(0, Math.round((endsAt - now) / 1000))
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  // o mercado fecha no horário do primeiro jogo real: pode faltar horas ou dias
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return d ? `${d}d ${h}h` : h ? `${h}h${mm}` : `${mm}:${ss}`
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {

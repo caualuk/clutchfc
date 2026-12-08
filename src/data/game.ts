@@ -48,9 +48,15 @@ export interface Player {
   /** força relativa usada no simulador (0.6 – 1.4) */
   skill: number
   country: string
-  /** foto oficial (PandaScore) */
+  /** foto oficial (PandaScore). null = sem foto */
   photo?: string | null
-  /** a API não informa funções no CS: quando true a função foi estimada */
+  /** crédito/licença da foto, quando a fonte exige */
+  photoCredit?: string | null
+  /** página externa do jogador (quando houver fonte autorizada) */
+  wiki?: string | null
+  /** true quando o time do jogador foi conferido em uma segunda fonte */
+  verified?: boolean
+  /** a fonte não informa a função: quando true ela foi estimada */
   roleEstimated?: boolean
   /** id do jogador na PandaScore */
   extId?: number
@@ -81,7 +87,8 @@ export function ratePlayer(role: Role, teamStrength: number, seed: string) {
   const r = hash01(seed)
   const teamFactor = 0.82 + teamStrength * 0.36
   const skill = +(ROLE_BASE[role] * teamFactor * (0.9 + r * 0.25)).toFixed(3)
-  const avg = +(role === 'COACH' ? 4 + skill * 3 : skill * 18 + r * 5).toFixed(2)
+  // média esperada com a pontuação por resultado (≈ 8 pts numa derrota, ≈ 19 numa vitória por 2-1)
+  const avg = +(7 + Math.min(1, teamStrength) * 9 + r * 2).toFixed(2)
   const price = +(role === 'COACH' ? 4 + skill * 4 : 3 + skill * 9 + r * 2.5).toFixed(2)
   return { skill, avg, price }
 }
@@ -243,23 +250,22 @@ export const FORMATIONS: Formation[] = [
 ]
 
 // ---------- Scouts / pontuação ----------
-export type Scout = 'K' | 'HS' | 'A' | 'D' | 'EK' | 'K3' | 'K4' | 'ACE' | 'CL' | 'PL' | 'DF' | 'MVP' | 'RW' | 'RL'
+/**
+ * Pontuação 100% baseada em resultados reais (PandaScore).
+ * Scouts de rounds/halves só pontuam quando a fonte informa rounds (planos pagos da PandaScore).
+ * As fontes gratuitas não têm kills/mortes por jogador, então cada jogador
+ * pontua pelo desempenho real do time dele: rounds, halves, mapas e série.
+ */
+export type Scout = 'RW' | 'RL' | 'HW' | 'MW' | 'ML' | 'SW' | 'ZB'
 
 export const SCOUTS: Record<Scout, { label: string; pts: number; desc: string }> = {
-  K: { label: 'Kill', pts: 1, desc: 'Abate' },
-  HS: { label: 'Headshot', pts: 0.4, desc: 'Bônus por abate com HS' },
-  A: { label: 'Assistência', pts: 0.5, desc: 'Dano decisivo num abate' },
-  D: { label: 'Morte', pts: -0.7, desc: 'Morreu no round' },
-  EK: { label: 'Entry kill', pts: 1.5, desc: 'Primeiro abate do round' },
-  K3: { label: '3K', pts: 2, desc: 'Três abates no round' },
-  K4: { label: '4K', pts: 4, desc: 'Quatro abates no round' },
-  ACE: { label: 'ACE', pts: 8, desc: 'Cinco abates no round' },
-  CL: { label: 'Clutch', pts: 3, desc: 'Venceu um 1vX' },
-  PL: { label: 'Plant', pts: 0.8, desc: 'Plantou a C4' },
-  DF: { label: 'Defuse', pts: 0.8, desc: 'Desarmou a C4' },
-  MVP: { label: 'MVP', pts: 1.5, desc: 'MVP do round' },
-  RW: { label: 'Round vencido', pts: 0.8, desc: 'Coach: round vencido' },
-  RL: { label: 'Round perdido', pts: -0.3, desc: 'Coach: round perdido' },
+  RW: { label: 'Round vencido', pts: 0.3, desc: 'Cada round que o time venceu' },
+  RL: { label: 'Round perdido', pts: -0.1, desc: 'Cada round que o time perdeu' },
+  HW: { label: 'Half vencido', pts: 1, desc: 'Venceu um half (TR ou CT), inclusive na prorrogação' },
+  MW: { label: 'Mapa vencido', pts: 3, desc: 'Venceu um mapa' },
+  ML: { label: 'Mapa perdido', pts: -1, desc: 'Perdeu um mapa' },
+  SW: { label: 'Série vencida', pts: 4, desc: 'Venceu a partida (MD1, MD3 ou MD5)' },
+  ZB: { label: 'Zebra', pts: 3, desc: 'Venceu a série sendo azarão (odd 2,20 ou maior)' },
 }
 
 export const CAPTAIN_MULT = 1.5

@@ -6,6 +6,8 @@ export type Phase = 'aberto' | 'aovivo' | 'encerrado'
 export interface MatchMeta {
   /** id da partida real na PandaScore */
   extId?: number
+  /** página externa com mapas e rounds desta partida (reservado) */
+  lpPage?: string | null
   name?: string
   tournament?: string
   league?: string
@@ -14,17 +16,53 @@ export interface MatchMeta {
   bestOf?: number
 }
 
+export interface LiveMap {
+  name: string
+  a: number
+  b: number
+  /** rounds por half (regulamentar e prorrogações) */
+  halves: [number, number][]
+  status: 'upcoming' | 'live' | 'finished' | 'skipped'
+  /** vencedor do mapa quando uma fonte confirma o fim antes de o placar de rounds chegar */
+  winner?: 'a' | 'b'
+  /** placar de rounds incompleto (o mapa acabou, mas a fonte de rounds ainda não lançou tudo) */
+  partial?: boolean
+  /** fontes discordam sobre este mapa: não pontua até baterem */
+  disputed?: boolean
+}
+
+export type MatchStatus = 'upcoming' | 'live' | 'finished' | 'void'
+
+/** partida real da rodada, com o estado vindo das fontes */
 export interface Match {
   id: string
   a: string
   b: string
+  status: MatchStatus
+  beginAt: string | null
+  bestOf: number
+  /** mapa atual (ou o último jogado) */
   map: string
+  /** placar de rounds do mapa atual */
   scoreA: number
   scoreB: number
+  /** rounds jogados no mapa atual */
   round: number
+  /** mapas vencidos na série */
+  mapsA: number
+  mapsB: number
+  maps: LiveMap[]
   done: boolean
   oddA: number
   oddB: number
+  /** onde conferir a partida */
+  url?: string | null
+  /** última vez que a fonte respondeu */
+  syncedAt?: number | null
+  /** fontes que confirmaram o estado atual */
+  sources?: string[]
+  /** divergência entre as fontes (descrição); enquanto existir, o trecho divergente não pontua */
+  conflict?: string | null
   meta?: MatchMeta
 }
 
@@ -47,7 +85,6 @@ export interface WorldPublic {
   points: Record<string, number>
   feed: FeedItem[]
   tickNo: number
-  speed: number
   source: Catalog['source']
   catalogFetchedAt: number
   demoControls: boolean
@@ -109,6 +146,10 @@ export interface EsportsMatch {
   tournament: string
   serie: string
   stream: string | null
+  /** de onde veio a partida */
+  source?: 'pandascore' | 'demo'
+  /** placar conferido nas duas fontes: true confere, false diverge, ausente = sem par para comparar */
+  verified?: boolean
 }
 
 export interface EsportsTournament {

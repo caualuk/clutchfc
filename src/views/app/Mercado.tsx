@@ -21,6 +21,8 @@ export default function Mercado() {
   const [sort, setSort] = useState<keyof typeof SORTS>('preco')
   const [detail, setDetail] = useState<string | null>(null)
   const [limit, setLimit] = useState(PAGE)
+  // quem não tem jogo real na rodada não pontua: por padrão o mercado mostra só quem joga
+  const [onlyPlaying, setOnlyPlaying] = useState(true)
   const open = state.phase === 'aberto'
 
   const oddOf = useMemo(() => {
@@ -37,17 +39,18 @@ export default function Mercado() {
       const p = playerById(id)!
       if (sort === 'preco') return state.prices[id]
       if (sort === 'media') return p.avg
-      if (sort === 'odd') return -oddOf[p.teamId]
+      if (sort === 'odd') return -(oddOf[p.teamId] ?? 99)
       if (sort === 'var') return state.variation[id] ?? 0
       return state.points[id] ?? 0
     }
-    return PLAYERS.filter((p) => (role === 'ALL' || p.role === role) && (team === 'all' || p.teamId === team) && matchesQuery(p, q)).sort(
+    const playing = (teamId: string) => !onlyPlaying || !state.matches.length || oddOf[teamId] !== undefined
+    return PLAYERS.filter((p) => (role === 'ALL' || p.role === role) && (team === 'all' || p.teamId === team) && playing(p.teamId) && matchesQuery(p, q)).sort(
       (a, b) => val(b.id) - val(a.id),
     )
-  }, [role, team, q, sort, state.prices, state.variation, state.points, oddOf])
+  }, [role, team, q, sort, state.prices, state.variation, state.points, state.matches.length, oddOf, onlyPlaying])
 
   // volta para a primeira página quando o filtro muda
-  useEffect(() => setLimit(PAGE), [role, team, q, sort])
+  useEffect(() => setLimit(PAGE), [role, team, q, sort, onlyPlaying])
   const teamsByName = useMemo(() => [...TEAMS].sort((a, b) => a.name.localeCompare(b.name)), [])
 
   const actionFor = (pid: string, r: Role) => {
@@ -88,6 +91,13 @@ export default function Mercado() {
         ))}
       </div>
       <div className="mb-5 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => setOnlyPlaying((v) => !v)}
+          className={clsx('h-9 rounded-lg border px-3 text-sm font-semibold', onlyPlaying ? 'border-brand bg-brand/15 text-brand' : 'border-line bg-panel text-muted')}
+          title="Só jogadores de times com partida real nesta rodada pontuam"
+        >
+          {onlyPlaying ? 'Jogam na rodada' : 'Todos os jogadores'}
+        </button>
         <select value={team} onChange={(e) => setTeam(e.target.value)} className="h-9 rounded-lg border border-line bg-panel px-2 text-sm outline-none">
           <option value="all">Todos os times</option>
           {teamsByName.map((t) => (
@@ -151,12 +161,12 @@ export default function Mercado() {
                     <RolePill player={p} />
                   </div>
                   <div className="truncate text-xs text-dim">
-                    {t.name} · <span className="md:hidden">odd {fmt(oddOf[p.teamId])} · méd {fmt(p.avg)}</span>
+                    {t.name} · <span className="md:hidden">{oddOf[p.teamId] !== undefined ? `odd ${fmt(oddOf[p.teamId])}` : 'sem jogo'} · méd {fmt(p.avg)}</span>
                     <span className="hidden md:inline">{p.name}</span>
                   </div>
                 </div>
               </button>
-              <span className="tabular hidden text-right font-mono text-sm font-bold text-brand md:block">{fmt(oddOf[p.teamId])}</span>
+              <span className="tabular hidden text-right font-mono text-sm font-bold text-brand md:block">{oddOf[p.teamId] !== undefined ? fmt(oddOf[p.teamId]) : '—'}</span>
               <span className="tabular hidden text-right text-sm md:block">{fmt(p.avg)}</span>
               <span className="tabular hidden text-right text-sm text-dim md:block">{fmt(minToValorize(p))}</span>
               <span className={clsx('tabular hidden text-right text-sm font-bold md:block', pts === undefined ? 'text-dim' : pts >= 0 ? 'text-up' : 'text-down')}>

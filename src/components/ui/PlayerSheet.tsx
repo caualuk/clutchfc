@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { BarChart3, Coins, Gauge, Info, MapPin, Target, TrendingUp, X } from 'lucide-react'
+import { BadgeCheck, BarChart3, Coins, ExternalLink, Gauge, Info, MapPin, Target, TrendingUp, X } from 'lucide-react'
 import { playerById, ROLE_LABEL, teamById } from '../../data/game'
 import type { PlayerDetail } from '../../data/types'
 import { fmt, minToValorize, useGame } from '../../store/GameProvider'
@@ -62,7 +62,18 @@ export function PlayerSheet({ playerId, onClose }: { playerId: string | null; on
                         <MapPin className="size-3" /> {p.country}
                       </span>
                     )}
+                    {p.verified && (
+                      <span className="flex items-center gap-1 text-up" title="Time conferido entre as fontes de dados">
+                        <BadgeCheck className="size-3" /> elenco conferido
+                      </span>
+                    )}
+                    {p.wiki && (
+                      <a href={p.wiki} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 text-dim hover:text-white hover:underline">
+                        Perfil externo <ExternalLink className="size-3" />
+                      </a>
+                    )}
                   </div>
+                  {p.photoCredit && <div className="mt-1 text-[10px] text-dim">Foto: {p.photoCredit}</div>}
                 </div>
               </div>
             </div>
@@ -73,7 +84,7 @@ export function PlayerSheet({ playerId, onClose }: { playerId: string | null; on
                 <span className="font-bold">{ROLE_LABEL[p.role]}</span>
                 <RolePill player={p} />
                 {p.roleEstimated && (
-                  <span className="flex items-center gap-1 text-xs text-dim" title="A PandaScore não informa a função dos jogadores de CS">
+                  <span className="flex items-center gap-1 text-xs text-dim" title="A fonte de dados não informa a função dos jogadores de CS">
                     <Info className="size-3" /> função estimada
                   </span>
                 )}

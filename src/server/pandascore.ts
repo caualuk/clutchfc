@@ -78,6 +78,18 @@ export interface PSMatch {
   serie: { full_name: string | null; name: string | null } | null
   tournament: { id: number; name: string; tier?: string | null } | null
   streams_list?: { raw_url: string; main: boolean; language: string }[]
+  /** mapas da série (posição, status e vencedor) */
+  games?: PSGame[]
+}
+export interface PSGame {
+  id: number
+  position: number
+  status: 'not_started' | 'running' | 'finished' | string
+  finished: boolean
+  forfeit?: boolean
+  winner: { id: number | null; type?: string } | null
+  /** nome do mapa (nem todo plano traz) */
+  map?: { name?: string | null } | null
 }
 export interface PSTournament {
   id: number

@@ -2,7 +2,7 @@ import 'server-only'
 import { demoCatalog, hash01, ratePlayer, TEAM_PALETTE, type Catalog, type Player, type Role, type Team } from '@/data/game'
 import type { MatchMeta } from '@/data/types'
 import { kvGet, kvSet } from './db'
-import { hasPandaScore, ps, type PSMatch, type PSPlayer, type PSTeam, type PSTournament } from './pandascore'
+import { hasPandaScore, ps, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 import { knownRole, starBoost } from './roles'
 
 /** confrontos que viram as partidas da rodada */
@@ -17,7 +17,7 @@ export interface CatalogWithPairs extends Catalog {
 }
 
 /** muda quando a montagem do catálogo muda — força uma reconstrução no próximo boot */
-export const CATALOG_SCHEMA = 3
+export const CATALOG_SCHEMA = 6
 
 /** janela usada para decidir quem está "na ativa" */
 const ACTIVE_DAYS = 150
@@ -31,9 +31,9 @@ const teamId = (id: number) => `ps-${id}`
 function demoWithPairs(): CatalogWithPairs {
   const c = demoCatalog()
   const ids = c.teams.map((t) => t.id)
-  const pairs: Pairing[] = []
-  for (let i = 0; i < ids.length; i += 2) pairs.push({ a: ids[i], b: ids[i + 1], meta: { tournament: 'Major Season (demo)', league: 'Clutch League', bestOf: 1 } })
-  return { ...c, schema: CATALOG_SCHEMA, pairs }
+  // sem fonte real não há partidas reais: a rodada fica aguardando (nada de confronto inventado)
+  void ids
+  return { ...c, schema: CATALOG_SCHEMA, pairs: [] }
 }
 
 /** busca todas as páginas de um endpoint de lista (limitado para respeitar a cota da API) */
@@ -47,21 +47,48 @@ async function pages<T>(path: string, params: Record<string, string | number>, m
   return out
 }
 
-/** escolhe 5 titulares e distribui as funções: conhecidas primeiro, o resto pela ordem padrão */
-function lineupWithRoles(players: PSPlayer[]): { p: PSPlayer; role: Role; estimated: boolean }[] {
-  const active = players.filter((p) => p.active !== false)
-  // jogadores famosos têm prioridade na escalação titular
-  const fame = (p: PSPlayer) => (knownRole(p.name) ? 1 : 0) + starBoost(p.name)
+/** nome normalizado para comparar times entre fontes ("Team Vitality" ~ "Vitality") */
+export const norm = (s: string | null | undefined) =>
+  (s ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(team|esports?|gaming|club|e-?sports)\b/g, '')
+    .replace(/[^a-z0-9]/g, '')
+
+/** dois nomes de time são o mesmo time? (aceita nome, sigla ou abreviação) */
+export function sameTeam(lpTeam: string | null, name: string, acronym?: string | null): boolean {
+  const a = norm(lpTeam)
+  if (!a) return false
+  const names = [norm(name), norm(acronym)].filter(Boolean)
+  return names.some((b) => a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))))
+}
+
+interface Candidate {
+  key: string
+  nick: string
+  /** função confirmada por uma fonte */
+  role?: Role
+  /** "igl=y" no elenco ou função "igl" */
+  igl?: boolean
+}
+
+/** escolhe 5 titulares e distribui as funções: confirmadas primeiro, o resto pela ordem padrão */
+function lineupWithRoles<T extends Candidate>(players: T[]): { p: T; role: Role; estimated: boolean }[] {
+  const known = (p: T) => p.role ?? (p.igl ? 'IGL' : undefined) ?? knownRole(p.nick)
+  // jogadores com função conhecida/famosos têm prioridade na escalação titular
+  const fame = (p: T) => (known(p) ? 1 : 0) + starBoost(p.nick)
   // estrelas escolhem a função primeiro (ex.: donk fica com ENTRY mesmo com outro entry no elenco)
-  const starters = [...active].sort((a, b) => fame(b) - fame(a)).slice(0, 5)
+  const starters = [...players].sort((a, b) => fame(b) - fame(a)).slice(0, 5)
   const free = new Set<Role>(ROLE_ORDER)
-  const out: { p: PSPlayer; role: Role; estimated: boolean }[] = []
-  const rest: PSPlayer[] = []
-  for (const p of starters) {
-    const r = knownRole(p.name)
-    if (r && free.has(r)) {
+  const out: { p: T; role: Role; estimated: boolean }[] = []
+  const rest: T[] = []
+  // o IGL confirmado escolhe primeiro: no CS ele também pode ser AWP/rifler, mas aqui a função dele é IGL
+  for (const p of [...starters].sort((a, b) => Number(known(b) === 'IGL') - Number(known(a) === 'IGL'))) {
+    const r = known(p)
+    if (r && r !== 'COACH' && free.has(r)) {
       free.delete(r)
-      out.push({ p, role: r, estimated: false })
+      out.push({ p, role: r, estimated: !p.role && !p.igl })
     } else rest.push(p)
   }
   for (const p of rest) {
@@ -70,6 +97,35 @@ function lineupWithRoles(players: PSPlayer[]): { p: PSPlayer; role: Role; estima
     out.push({ p, role: r, estimated: true })
   }
   return out
+}
+
+/** janela da rodada: jogos reais que começam até 24 h depois do primeiro */
+const ROUND_WINDOW_MS = 24 * 3600_000
+/** o jogo precisa começar pelo menos este tempo depois de montar a rodada (para dar tempo de escalar) */
+const MIN_LEAD_MS = 10 * 60_000
+const MAX_MATCHES = 12
+
+/**
+ * Seleciona os confrontos reais da rodada: só jogos que ainda não começaram,
+ * entre times do catálogo, sem repetir time, dentro da janela do primeiro jogo.
+ */
+function realRound(cands: { a: string; b: string; begin: number; priority: number; meta: MatchMeta }[], valid: Set<string>): Pairing[] {
+  const now = Date.now()
+  const ok = cands
+    .filter((c) => valid.has(c.a) && valid.has(c.b) && c.a !== c.b && Number.isFinite(c.begin) && c.begin >= now + MIN_LEAD_MS)
+    .sort((x, y) => x.begin - y.begin)
+  if (!ok.length) return []
+  const first = ok[0].begin
+  const inWindow = ok.filter((c) => c.begin <= first + ROUND_WINDOW_MS).sort((x, y) => y.priority - x.priority || x.begin - y.begin)
+  const used = new Set<string>()
+  const pairs: Pairing[] = []
+  for (const c of inWindow) {
+    if (used.has(c.a) || used.has(c.b) || pairs.length >= MAX_MATCHES) continue
+    used.add(c.a)
+    used.add(c.b)
+    pairs.push({ a: c.a, b: c.b, meta: c.meta })
+  }
+  return pairs.sort((x, y) => Date.parse(x.meta?.beginAt ?? '') - Date.parse(y.meta?.beginAt ?? ''))
 }
 
 async function fromPandaScore(): Promise<CatalogWithPairs | null> {
@@ -118,13 +174,18 @@ async function fromPandaScore(): Promise<CatalogWithPairs | null> {
   const players: Player[] = []
   const seenPlayers = new Set<number>()
   for (const t of rosters) {
-    const lineup = lineupWithRoles((t.players ?? []).filter((p) => !seenPlayers.has(p.id)))
+    const cands = (t.players ?? [])
+      .filter((p) => p.active !== false && !seenPlayers.has(p.id))
+      // a PandaScore não informa a função no CS: função conhecida (roles.ts) ou estimada
+      .map((p) => ({ key: String(p.id), nick: p.name, ps: p }))
+    const lineup = lineupWithRoles(cands)
     if (lineup.length < 5) continue
     const st = strength(t.id)
     const [color, color2] = TEAM_PALETTE[Math.floor(hash01(t.name) * TEAM_PALETTE.length)]
     const tid = teamId(t.id)
     teams.push({ id: tid, name: t.name, tag: (t.acronym || t.name.slice(0, 4)).toUpperCase(), color, color2, rank: 0, logo: t.image_url, location: t.location })
-    for (const { p, role, estimated } of lineup) {
+    for (const { p: c, role, estimated } of lineup) {
+      const p = c.ps
       seenPlayers.add(p.id)
       players.push({
         id: `ps-p${p.id}`,
@@ -135,7 +196,8 @@ async function fromPandaScore(): Promise<CatalogWithPairs | null> {
         role,
         roleEstimated: estimated,
         country: p.nationality ?? '',
-        photo: p.image_url,
+        // foto da PandaScore; sem ela o jogador fica sem foto
+        photo: p.image_url ?? null,
         ...ratePlayer(role, Math.min(1.25, st + starBoost(p.name)), p.name),
       })
     }
@@ -158,49 +220,44 @@ async function fromPandaScore(): Promise<CatalogWithPairs | null> {
   teams.forEach((t, i) => (t.rank = i + 1))
   const valid = new Set(teams.map((t) => t.id))
 
-  // ---- rodada no estilo Cartola: todo time joga.
-  // 1) confrontos reais (ao vivo e próximos) entre times do catálogo
-  const pairs: Pairing[] = []
-  const used = new Set<string>()
-  for (const m of [...running, ...upcoming]) {
-    if (m.opponents.length !== 2 || !m.opponents.every((o) => o.type === 'Team')) continue
-    const [a, b] = m.opponents.map((o) => teamId(o.opponent.id))
-    if (!valid.has(a) || !valid.has(b) || used.has(a) || used.has(b)) continue
-    used.add(a)
-    used.add(b)
-    pairs.push({
-      a,
-      b,
-      meta: {
-        extId: m.id,
-        name: m.name,
-        tournament: m.tournament?.name,
-        league: m.league?.name,
-        leagueLogo: m.league?.image_url ?? null,
-        beginAt: m.begin_at ?? m.scheduled_at,
-        bestOf: m.number_of_games,
-      },
-    })
-  }
-  // 2) quem não tem jogo marcado enfrenta um adversário de nível parecido (confronto simulado)
-  const left = teams.filter((t) => !used.has(t.id))
-  for (let i = 0; i + 1 < left.length; i += 2) pairs.push({ a: left[i].id, b: left[i + 1].id, meta: { tournament: 'Confronto Clutch FC', league: 'Simulado', bestOf: 1 } })
-  // número ímpar: o último time fica de fora da rodada (como uma folga)
+  // ---- rodada: só partidas reais marcadas (quem não tem jogo não pontua, como no Cartola)
+  const tierW: Record<string, number> = { s: 3, a: 2, b: 1 }
+  const pairs = realRound(
+    upcoming
+      .filter((m) => m.opponents.length === 2 && m.opponents.every((o) => o.type === 'Team'))
+      .map((m) => ({
+        a: teamId(m.opponents[0].opponent.id),
+        b: teamId(m.opponents[1].opponent.id),
+        begin: Date.parse(m.begin_at ?? m.scheduled_at ?? ''),
+        priority: tierW[m.tournament?.tier ?? ''] ?? 0,
+        meta: {
+          extId: m.id,
+          name: m.name,
+          tournament: m.tournament?.name,
+          league: m.league?.name,
+          leagueLogo: m.league?.image_url ?? null,
+          beginAt: m.begin_at ?? m.scheduled_at,
+          bestOf: m.number_of_games,
+        },
+      })),
+    valid,
+  )
 
   return { source: 'pandascore', schema: CATALOG_SCHEMA, fetchedAt: Date.now(), teams, players, pairs }
 }
 
-/** Monta um catálogo novo (PandaScore quando possível, senão demonstração). */
+/** Monta um catálogo novo: PandaScore; sem token ou com falha, catálogo de demonstração (sem partidas). */
 export async function buildCatalog(): Promise<CatalogWithPairs> {
   if (hasPandaScore()) {
     try {
       const c = await fromPandaScore()
       if (c) return c
-      console.warn('[catalog] PandaScore sem elencos completos agora — usando dados de demonstração')
+      console.warn('[catalog] PandaScore sem elencos completos agora')
     } catch (e) {
       console.warn('[catalog] falha ao consultar PandaScore:', (e as Error).message)
     }
   }
+  console.warn('[catalog] usando dados de demonstração')
   return demoWithPairs()
 }
 

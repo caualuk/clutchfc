@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { CalendarClock, CircleDot, ExternalLink, Info, ListChecks, Medal, RefreshCw, Swords, Trophy, Tv, Users } from 'lucide-react'
+import { BadgeCheck, CalendarClock, CircleDot, TriangleAlert, ExternalLink, Info, ListChecks, Medal, RefreshCw, Swords, Trophy, Tv, Users } from 'lucide-react'
 import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '../../data/types'
 import { useGame } from '../../store/GameProvider'
 import { LiveDot } from '../../components/ui'
@@ -82,7 +82,19 @@ function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
               <LiveDot /> AO VIVO
             </span>
           ) : finished ? (
-            <span>FINAL</span>
+            <span className="flex items-center gap-1.5">
+              {m.verified === true && (
+                <span className="flex items-center gap-1 text-up" title="Placar conferido em duas fontes">
+                  <BadgeCheck className="size-3.5" /> CONFERIDO
+                </span>
+              )}
+              {m.verified === false && (
+                <span className="flex items-center gap-1 text-amber-400" title="As fontes divergem neste placar">
+                  <TriangleAlert className="size-3.5" /> DIVERGENTE
+                </span>
+              )}
+              FINAL
+            </span>
           ) : (
             <span className="flex items-center gap-1">
               <CalendarClock className="size-3.5" /> {relative(m.beginAt)}
@@ -194,7 +206,7 @@ export default function Partidas() {
         <div className="mb-5 flex items-start gap-3 rounded-2xl border border-line bg-panel p-4 text-sm text-muted">
           <Info className="mt-0.5 size-4 shrink-0 text-brand" />
           <span>
-            Exibindo um calendário de <b className="text-white">demonstração</b>. Para ver partidas, times, fotos e campeonatos reais, adicione um token gratuito da PandaScore em{' '}
+            Exibindo um calendário de <b className="text-white">demonstração</b> (PandaScore indisponível ou sem token). Para fotos dos jogadores e campeonatos completos, adicione um token gratuito da PandaScore em{' '}
             <code className="rounded bg-white/10 px-1 font-mono text-xs">PANDASCORE_TOKEN</code> no arquivo <code className="rounded bg-white/10 px-1 font-mono text-xs">.env.local</code>.
           </span>
         </div>

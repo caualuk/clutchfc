@@ -84,8 +84,8 @@ export default function Landing() {
             </div>
             <SplitText text={'Escale seu five.\nPontue a cada\nround.'} className="font-display text-[clamp(2.4rem,4.3vw,4.2rem)] leading-[0.95] font-black tracking-[-0.04em]" />
             <p data-hero-fade className="mt-7 max-w-lg text-lg leading-relaxed text-muted">
-              O fantasy game de Counter-Strike 2. Monte seu time com IGL, AWPer, Entry, Lurker, Suporte e Coach — cada kill, clutch e ACE vira ponto em
-              tempo real.
+              O fantasy game de Counter-Strike 2. Monte seu time com IGL, AWPer, Entry, Lurker, Suporte e Coach — cada round, mapa e série
+              que o time vence de verdade vira ponto.
             </p>
             <div data-hero-fade className="mt-9 flex flex-wrap items-center gap-3">
               <Magnet>

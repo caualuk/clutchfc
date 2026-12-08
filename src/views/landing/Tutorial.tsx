@@ -38,7 +38,7 @@ const STEPS = [
     icon: Radio,
     k: 'Passo 3',
     t: 'Acompanhe ao vivo',
-    d: 'Quando o mercado fecha, os mapas começam. Cada kill, headshot, clutch e ACE vira ponto na hora — e o capitão multiplica.',
+    d: 'O mercado fecha quando o primeiro jogo real começa. Cada round, half, mapa e série que o time vence na vida real vira ponto — e o capitão multiplica.',
     try: 'Observe os pontos subindo em cima de cada jogador.',
   },
   {

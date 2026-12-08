@@ -1,27 +1,23 @@
 import 'server-only'
 import { EventEmitter } from 'node:events'
-import {
-  catalogSource,
-  FORMATIONS,
-  MAPS,
-  PLAYERS,
-  playerById,
-  SCOUTS,
-  setCatalog,
-  START_BUDGET,
-  type Player,
-  type Scout,
-} from '@/data/game'
-import { lineupScore, minToValorize, round2 } from '@/data/rules'
+import { catalogSource, FORMATIONS, PLAYERS, playerById, setCatalog, START_BUDGET, teamById } from '@/data/game'
+import { lineupScore, matchScouts, minToValorize, round2, scoutPoints } from '@/data/rules'
 import type { FeedItem, LeagueRow, Match, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
 import { buildCatalog, CATALOG_SCHEMA, loadStoredCatalog, storeCatalog, type CatalogWithPairs, type Pairing } from './catalog'
 import { db, kvGet, kvSet } from './db'
+import { diffFeed, refreshMatches } from './live'
 import { hasPandaScore } from './pandascore'
 
-const OPEN_MS = Number(process.env.MARKET_OPEN_SECONDS ?? 180) * 1000
+/** a rodada fecha quando o primeiro jogo real começa; isto é só o mínimo de mercado aberto */
+const MIN_OPEN_MS = Number(process.env.MARKET_OPEN_SECONDS ?? 180) * 1000
 const CLOSED_MS = 25_000
-const BASE_TICK_MS = 2200
+/** intervalo entre leituras das fontes durante o ao vivo */
+const LIVE_POLL_MS = Math.max(30, Number(process.env.LIVE_POLL_SECONDS ?? 60)) * 1000
+/** sem partidas reais marcadas: tenta montar a rodada de novo a cada 10 min */
+const RETRY_MS = 10 * 60_000
 const DEMO_CONTROLS = process.env.ALLOW_DEMO_CONTROLS !== 'false'
+/** muda quando o formato do mundo salvo muda (força uma rodada nova) */
+const WORLD_VERSION = 2
 
 interface World {
   rodada: number
@@ -34,8 +30,8 @@ interface World {
   feed: FeedItem[]
   feedSeq: number
   tickNo: number
-  speed: number
   catalogFetchedAt: number
+  version?: number
 }
 
 export class GameError extends Error {}
@@ -43,22 +39,16 @@ export class GameError extends Error {}
 // ------------------------------------------------------------------ helpers
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)]
-function weighted<T>(items: T[], w: (t: T) => number): T {
-  const total = items.reduce((s, i) => s + w(i), 0)
-  let r = Math.random() * total
-  for (const it of items) {
-    r -= w(it)
-    if (r <= 0) return it
-  }
-  return items[items.length - 1]
-}
 const teamStrength = (teamId: string) => {
   const ps = PLAYERS.filter((p) => p.teamId === teamId && p.role !== 'COACH')
   return ps.length ? ps.reduce((s, p) => s + p.skill, 0) / ps.length : 1
 }
+/** chance estimada de vitória: só serve para as odds (e para a zebra) */
 const winProb = (a: string, b: string) => Math.min(0.78, Math.max(0.22, 0.5 + (teamStrength(a) - teamStrength(b)) * 1.6))
 const emptyLineup = (formationId: string) => Object.fromEntries(FORMATIONS.find((f) => f.id === formationId)!.slots.map((s) => [s.key, null]))
+const teamName = (id: string) => teamById(id)?.name ?? id
 
+/** só confrontos reais: cada par vem de uma partida marcada nas fontes */
 function matchesFrom(pairs: Pairing[], rodada: number): Match[] {
   return pairs.map((p, i) => {
     const prob = winProb(p.a, p.b)
@@ -66,16 +56,28 @@ function matchesFrom(pairs: Pairing[], rodada: number): Match[] {
       id: `r${rodada}-m${i}`,
       a: p.a,
       b: p.b,
-      map: MAPS[(rodada + i * 3) % MAPS.length],
+      status: 'upcoming',
+      beginAt: p.meta?.beginAt ?? null,
+      bestOf: p.meta?.bestOf ?? 1,
+      map: '',
       scoreA: 0,
       scoreB: 0,
       round: 0,
+      mapsA: 0,
+      mapsB: 0,
+      maps: [],
       done: false,
       oddA: round2(0.94 / prob),
       oddB: round2(0.94 / (1 - prob)),
       meta: p.meta,
     }
   })
+}
+
+/** o mercado fecha no horário do primeiro jogo real da rodada */
+function marketCloses(matches: Match[]): number | null {
+  const times = matches.map((m) => Date.parse(m.beginAt ?? '')).filter(Number.isFinite)
+  return times.length ? Math.max(Date.now() + MIN_OPEN_MS, Math.min(...times)) : null
 }
 
 // ------------------------------------------------------------------ times (persistidos)
@@ -127,52 +129,63 @@ const BOT_NAMES: [string, string][] = [
 class Engine {
   world!: World
   events = new EventEmitter()
-  private nextTickAt = 0
+  private nextPollAt = 0
+  private nextRetryAt = 0
   private busy = false
 
   async init() {
     let catalog = loadStoredCatalog()
     let sourceChanged = false
     // sem catálogo salvo, catálogo de um formato antigo, ou token configurado mas catálogo de demonstração
-    const outdated = !!catalog && catalog.source === 'pandascore' && catalog.schema !== CATALOG_SCHEMA
-    if (!catalog || outdated || (hasPandaScore() && catalog.source === 'demo')) {
+    const real = (s?: string) => !!s && s !== 'demo'
+    const outdated = !!catalog && real(catalog.source) && catalog.schema !== CATALOG_SCHEMA
+    // catálogo de demonstração: tenta de novo a fonte real (PandaScore)
+    // e também quando o token da PandaScore passou a existir
+    const upgrade = !!catalog && (catalog.source === 'demo' && hasPandaScore())
+    if (!catalog || outdated || upgrade) {
       const fresh = await buildCatalog()
-      sourceChanged = !!catalog && (fresh.source !== catalog.source || (outdated && fresh.source === 'pandascore'))
+      sourceChanged = !!catalog && (fresh.source !== catalog.source || (outdated && real(fresh.source)))
       if (!catalog || sourceChanged) {
         catalog = fresh
         storeCatalog(fresh)
       }
     }
     setCatalog(catalog)
-    const saved = kvGet<World>('world')
+    const loaded = kvGet<World>('world')
+    // mundo salvo num formato antigo (rodadas simuladas): descarta e abre uma rodada real
+    const saved = loaded && loaded.version === WORLD_VERSION ? loaded : null
+    if (loaded && !saved) sourceChanged = true
     // trocou a fonte de dados: abre uma rodada nova com os times reais
-    this.world = saved && !sourceChanged ? saved : this.newWorld(saved ? saved.rodada + 1 : 1, catalog, saved ?? undefined)
+    this.world = saved && !sourceChanged ? saved : this.newWorld(loaded ? loaded.rodada + 1 : 1, catalog, saved ?? undefined)
+    if (loaded && !saved) this.world.prices = {}
     this.ensurePrices()
     this.ensureBots()
-    if (sourceChanged && saved) {
-      this.reconcileTeams(saved.prices)
+    if (sourceChanged && loaded) {
+      this.reconcileTeams(loaded.prices)
       this.shuffleBots()
       this.persist()
     }
+    this.nextRetryAt = Date.now() + RETRY_MS
     this.events.setMaxListeners(1000)
     setInterval(() => void this.loop(), 400)
     console.log(`[engine] rodada ${this.world.rodada} · fase ${this.world.phase} · fonte ${catalog.source}`)
   }
 
   private newWorld(rodada: number, catalog: CatalogWithPairs, prev?: World): World {
+    const matches = matchesFrom(catalog.pairs, rodada)
     return {
       rodada,
       phase: 'aberto',
-      phaseEndsAt: Date.now() + OPEN_MS,
-      matches: matchesFrom(catalog.pairs, rodada),
+      phaseEndsAt: marketCloses(matches),
+      matches,
       prices: prev?.prices ?? {},
       variation: prev?.variation ?? {},
       points: {},
       feed: [],
       feedSeq: prev?.feedSeq ?? 0,
       tickNo: prev?.tickNo ?? 0,
-      speed: prev?.speed ?? 1,
       catalogFetchedAt: catalog.fetchedAt,
+      version: WORLD_VERSION,
     }
   }
 
@@ -192,7 +205,8 @@ class Engine {
       const w = this.world
       const now = Date.now()
       if (w.phase === 'aberto' && w.phaseEndsAt && now >= w.phaseEndsAt) this.start()
-      else if (w.phase === 'aovivo' && now >= this.nextTickAt) this.tick()
+      else if (w.phase === 'aberto' && !w.matches.length && now >= this.nextRetryAt) await this.retryRound()
+      else if (w.phase === 'aovivo' && now >= this.nextPollAt) await this.poll()
       else if (w.phase === 'encerrado' && w.phaseEndsAt && now >= w.phaseEndsAt) await this.next()
     } catch (e) {
       console.error('[engine] erro no loop', e)
@@ -213,7 +227,6 @@ class Engine {
       points: w.points,
       feed: w.feed.slice(0, 40),
       tickNo: w.tickNo,
-      speed: w.speed,
       source: catalogSource(),
       catalogFetchedAt: w.catalogFetchedAt,
       demoControls: DEMO_CONTROLS,
@@ -227,8 +240,9 @@ class Engine {
   // ---------------------------------------------------------------- fases
   start() {
     if (this.world.phase !== 'aberto') return
+    if (!this.world.matches.length) return
     Object.assign(this.world, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [] })
-    this.nextTickAt = Date.now() + 1000
+    this.nextPollAt = Date.now()
     this.persist()
     this.broadcastWorld()
   }
@@ -249,7 +263,13 @@ class Engine {
     // desempenho por jogador + valorização
     const ins = d.prepare('INSERT OR REPLACE INTO player_rounds (rodada, player_id, pts) VALUES (?, ?, ?)')
     const variation: Record<string, number> = {}
+    // só quem jogou de verdade (partida com resultado) pontua e varia de preço
+    const played = new Set(w.matches.filter((m) => m.status === 'finished' || m.maps.some((x) => x.status === 'finished')).flatMap((m) => [m.a, m.b]))
     for (const p of PLAYERS) {
+      if (!played.has(p.teamId)) {
+        variation[p.id] = 0
+        continue
+      }
       const got = w.points[p.id] ?? 0
       ins.run(w.rodada, p.id, got)
       const v = round2(Math.max(-2.5, Math.min(3, (got - minToValorize(p)) * 0.14)))
@@ -257,7 +277,8 @@ class Engine {
       w.prices[p.id] = round2(Math.max(2, (w.prices[p.id] ?? p.price) + v))
     }
     Object.assign(w, { phase: 'encerrado', phaseEndsAt: Date.now() + CLOSED_MS, variation })
-    w.matches = w.matches.map((m) => ({ ...m, done: true }))
+    // encerrada antes do fim (controle manual): o que não terminou fica sem resultado
+    w.matches = w.matches.map((m) => (m.done ? m : { ...m, done: true, status: m.status === 'finished' ? m.status : 'void' }))
     this.persist()
     this.broadcastWorld()
   }
@@ -268,10 +289,11 @@ class Engine {
     if (prev.phase !== 'encerrado') return
     const stored = loadStoredCatalog()
     let catalog = stored!
-    if (!stored || Date.now() - stored.fetchedAt > 10 * 60_000) {
+    // sempre remonta: os confrontos da nova rodada precisam ser jogos reais que ainda não começaram
+    {
       const fresh = await buildCatalog()
       // falha momentânea da API: mantém os elencos reais em vez de cair para a demonstração
-      if (!(stored?.source === 'pandascore' && fresh.source === 'demo')) {
+      if (!(stored && stored.source !== 'demo' && fresh.source === 'demo')) {
         catalog = fresh
         storeCatalog(catalog)
       }
@@ -303,107 +325,58 @@ class Engine {
     }
   }
 
-  // ---------------------------------------------------------------- simulação de um round
-  private tick() {
-    const w = this.world
-    w.tickNo++
-    const pulses: Record<string, number> = {}
-    const fresh: FeedItem[] = []
-    w.matches = w.matches.map((m) => (m.done ? m : this.simulateRound(m, pulses, fresh)))
-    w.feed = [...fresh, ...w.feed].slice(0, 60)
-    this.nextTickAt = Date.now() + BASE_TICK_MS / w.speed
-    const payload: TickPayload = { tickNo: w.tickNo, matches: w.matches, points: w.points, pulses, feed: fresh }
-    this.events.emit('tick', payload)
-    if (w.tickNo % 5 === 0) this.persist()
-    if (w.matches.every((m) => m.done)) this.finish()
+  /** sem partidas reais marcadas na hora de abrir a rodada: tenta de novo mais tarde */
+  private async retryRound() {
+    this.nextRetryAt = Date.now() + RETRY_MS
+    const fresh = await buildCatalog()
+    if (!fresh.pairs.length) return
+    storeCatalog(fresh)
+    setCatalog(fresh)
+    const prev = this.world
+    this.world = this.newWorld(prev.rodada, fresh, prev)
+    this.ensurePrices()
+    this.reconcileTeams(prev.prices)
+    this.persist()
+    this.broadcastWorld()
   }
 
-  private simulateRound(m: Match, pulses: Record<string, number>, feed: FeedItem[]): Match {
+  // ---------------------------------------------------------------- leitura real das partidas
+  private async poll() {
     const w = this.world
-    const tA = PLAYERS.filter((p) => p.teamId === m.a && p.role !== 'COACH')
-    const tB = PLAYERS.filter((p) => p.teamId === m.b && p.role !== 'COACH')
-    const coachA = PLAYERS.find((p) => p.teamId === m.a && p.role === 'COACH')
-    const coachB = PLAYERS.find((p) => p.teamId === m.b && p.role === 'COACH')
-    const aWins = Math.random() < winProb(m.a, m.b) + (Math.random() - 0.5) * 0.1
-    const W = aWins ? tA : tB
-    const L = aWins ? tB : tA
-    const roundNo = m.round + 1
-    const tSideIsA = roundNo <= 12
-
-    const events: { p: Player; s: Scout }[] = []
-    const add = (p: Player | undefined, s: Scout) => p && events.push({ p, s })
-
-    const loserDeaths = Math.random() < 0.82 ? 5 : pick([3, 4])
-    const winnerDeaths = weighted([0, 1, 2, 3, 4], (n) => [0.14, 0.26, 0.27, 0.2, 0.13][n])
-    const aliveW = new Set(W.map((p) => p.id))
-    const aliveL = new Set(L.map((p) => p.id))
-    const kills: Record<string, number> = {}
-    const killW = (p: Player) => (p.role === 'AWP' ? 1.35 : p.role === 'ENTRY' ? 1.2 : 1) * p.skill
-
-    let wLeft = loserDeaths
-    let lLeft = winnerDeaths
-    let first = true
-    while (wLeft + lLeft > 0) {
-      const winnerKills = Math.random() < wLeft / (wLeft + lLeft)
-      const killers = (winnerKills ? W : L).filter((p) => (winnerKills ? aliveW : aliveL).has(p.id))
-      const victims = (winnerKills ? L : W).filter((p) => (winnerKills ? aliveL : aliveW).has(p.id))
-      if (!killers.length || !victims.length) break
-      const killer = weighted(killers, killW)
-      const victim = weighted(victims, (p) => 2 - p.skill)
-      ;(winnerKills ? aliveL : aliveW).delete(victim.id)
-      kills[killer.id] = (kills[killer.id] ?? 0) + 1
-      add(killer, 'K')
-      if (Math.random() < 0.45) add(killer, 'HS')
-      if (first) add(killer, 'EK')
-      first = false
-      add(victim, 'D')
-      const mates = killers.filter((p) => p.id !== killer.id)
-      if (mates.length && Math.random() < 0.35) add(pick(mates), 'A')
-      if (winnerKills) wLeft--
-      else lLeft--
+    this.nextPollAt = Date.now() + LIVE_POLL_MS
+    const prev = w.matches
+    let next: Match[]
+    try {
+      next = await refreshMatches(prev, teamName)
+    } catch (e) {
+      console.warn('[engine] fontes indisponíveis nesta leitura:', (e as Error).message)
+      return
     }
-    for (const [id, k] of Object.entries(kills)) {
-      const p = playerById(id)
-      if (k === 3) add(p, 'K3')
-      if (k === 4) add(p, 'K4')
-      if (k >= 5) add(p, 'ACE')
-    }
-    if (aliveW.size === 1 && winnerDeaths === 4) add(W.find((p) => aliveW.has(p.id)), 'CL')
-    const tTeam = tSideIsA ? tA : tB
-    const ctTeam = tSideIsA ? tB : tA
-    if (Math.random() < 0.55 && tTeam.length) {
-      add(pick(tTeam), 'PL')
-      const tWon = (tSideIsA && aWins) || (!tSideIsA && !aWins)
-      if (!tWon && Math.random() < 0.6 && ctTeam.length) add(pick(ctTeam), 'DF')
-    }
-    const wk = W.filter((p) => kills[p.id]).sort((x, y) => (kills[y.id] ?? 0) - (kills[x.id] ?? 0))
-    if (wk[0]) add(wk[0], 'MVP')
-    add(aWins ? coachA : coachB, 'RW')
-    add(aWins ? coachB : coachA, 'RL')
+    if (this.world !== w || w.phase !== 'aovivo') return
+    w.matches = next
+    w.tickNo++
 
-    for (const { p, s } of events) {
-      const pts = SCOUTS[s].pts
-      w.points[p.id] = round2((w.points[p.id] ?? 0) + pts)
-      pulses[p.id] = round2((pulses[p.id] ?? 0) + pts)
-    }
-    const notable: Scout[] = ['ACE', 'K4', 'CL', 'K3', 'EK']
-    for (const { p, s } of events) {
-      if (notable.includes(s) && (s !== 'EK' || Math.random() < 0.3)) {
-        w.feedSeq++
-        feed.push({
-          id: w.feedSeq,
-          matchId: m.id,
-          playerId: p.id,
-          scout: s,
-          pts: SCOUTS[s].pts,
-          text: `${p.nick} ${s === 'ACE' ? 'fez um ACE!' : s === 'K4' ? 'derrubou 4!' : s === 'K3' ? 'fez um triple kill' : s === 'CL' ? 'venceu o clutch 1vX' : 'abriu o round com entry kill'}`,
-        })
+    // pontos 100% reais: cada jogador recebe os scouts do próprio time
+    const points: Record<string, number> = {}
+    for (const m of next) {
+      if (m.status === 'void') continue
+      for (const side of ['a', 'b'] as const) {
+        const pts = scoutPoints(matchScouts(m, side))
+        for (const p of PLAYERS) if (p.teamId === m[side]) points[p.id] = pts
       }
     }
-    const scoreA = m.scoreA + (aWins ? 1 : 0)
-    const scoreB = m.scoreB + (aWins ? 0 : 1)
-    const done = (scoreA >= 13 && scoreA - scoreB >= 2) || (scoreB >= 13 && scoreB - scoreA >= 2) || scoreA === 16 || scoreB === 16
-    return { ...m, scoreA, scoreB, round: roundNo, done }
+    const pulses: Record<string, number> = {}
+    for (const [id, v] of Object.entries(points)) {
+      const d = round2(v - (w.points[id] ?? 0))
+      if (d) pulses[id] = d
+    }
+    w.points = points
+    const fresh = diffFeed(prev, next, teamName, () => ++w.feedSeq)
+    w.feed = [...fresh.reverse(), ...w.feed].slice(0, 60)
+    const payload: TickPayload = { tickNo: w.tickNo, matches: w.matches, points: w.points, pulses, feed: fresh }
+    this.events.emit('tick', payload)
+    this.persist()
+    if (w.matches.every((m) => m.done)) this.finish()
   }
 
   // ---------------------------------------------------------------- ações do técnico
@@ -545,12 +518,7 @@ class Engine {
       .slice(0, 100)
   }
 
-  setSpeed(speed: number) {
-    this.world.speed = Math.max(1, Math.min(10, speed))
-    this.broadcastWorld()
-  }
-
-  /** controles de demonstração: pular o tempo de mercado / encerrar a rodada */
+  /** controles manuais: fechar o mercado já / encerrar a rodada com o que as fontes tiverem */
   control(action: 'start' | 'finish' | 'next') {
     if (!DEMO_CONTROLS) throw new GameError('Controles de demonstração desativados.')
     if (action === 'start') this.start()

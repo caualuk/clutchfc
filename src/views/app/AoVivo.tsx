@@ -4,8 +4,8 @@ import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { ArrowRight, Flag, Map as MapIcon, Play } from 'lucide-react'
-import { SCOUTS, playerById, teamById, type Scout } from '../../data/game'
+import { ArrowRight, ExternalLink, Flag, Map as MapIcon, Play } from 'lucide-react'
+import { playerById, teamById } from '../../data/game'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Button, LiveDot, PlayerAvatar, TeamBadge } from '../../components/ui'
 import { PlayerRow } from '../../components/ui/PlayerRow'
@@ -30,22 +30,13 @@ export default function AoVivo() {
           <h1 className="flex items-center gap-3 font-display text-3xl font-black tracking-tight md:text-4xl">
             Ao vivo {live && <LiveDot />}
           </h1>
-          <p className="mt-1 text-sm text-dim">Rodada {state.rodada} · {state.matches.length} mapas · MR12</p>
+          <p className="mt-1 text-sm text-dim">
+            Rodada {state.rodada} · {state.matches.length} partidas reais · placar da PandaScore, atualizado a cada minuto
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {live && (
             <>
-              <div className="flex rounded-xl border border-line bg-panel p-1">
-                {[1, 3, 8].map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => dispatch({ type: 'speed', speed: s })}
-                    className={clsx('rounded-lg px-3 py-1.5 text-xs font-bold', state.speed === s ? 'bg-brand text-ink' : 'text-dim hover:text-white')}
-                  >
-                    {s}x
-                  </button>
-                ))}
-              </div>
               <Button variant="ghost" onClick={() => dispatch({ type: 'finish' })}>
                 <Flag className="size-4" /> Encerrar rodada
               </Button>
@@ -62,6 +53,12 @@ export default function AoVivo() {
         </div>
       </div>
 
+      {!state.matches.length && (
+        <div className="mb-6 rounded-3xl border border-line bg-panel p-6 text-sm text-muted">
+          <b className="text-white">Aguardando partidas reais.</b> Nenhum jogo marcado entre os times do catálogo nas próximas horas. A rodada abre sozinha
+          assim que a PandaScore publicar os próximos confrontos — verificamos a cada 10 minutos.
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-6">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -103,7 +100,11 @@ export default function AoVivo() {
               <span className="text-xs text-dim">seus jogadores em destaque</span>
             </div>
             <div data-lenis-prevent className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto">
-              {!state.feed.length && <p className="py-10 text-center text-sm text-dim">{live ? 'Aguardando o primeiro round…' : 'Os lances aparecem aqui quando a rodada começar.'}</p>}
+              {!state.feed.length && (
+                <p className="py-10 text-center text-sm text-dim">
+                  {live ? 'Aguardando o placar real das partidas…' : 'Os resultados reais aparecem aqui quando os jogos começarem.'}
+                </p>
+              )}
               <AnimatePresence initial={false}>
                 {state.feed.slice(0, 30).map((f) => {
                   const p = f.playerId ? playerById(f.playerId) : undefined
@@ -119,7 +120,7 @@ export default function AoVivo() {
                       {p && <PlayerAvatar player={p} size={36} ring={f.mine ? '#FF6A13' : 'transparent'} />}
                       <div className="min-w-0 flex-1 text-sm">
                         <div className="truncate font-semibold">{f.text}</div>
-                        <div className="text-[11px] text-dim">{SCOUTS[f.scout as Scout]?.label}</div>
+                        <div className="text-[11px] text-dim">{f.mine ? 'seu time' : 'resultado real'}</div>
                       </div>
                       {f.pts !== undefined && <span className="font-mono text-xs font-bold text-up">{signed(f.pts)}</span>}
                     </motion.div>
@@ -134,18 +135,40 @@ export default function AoVivo() {
   )
 }
 
+const timeFmt = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+
 function MatchCard({ m }: { m: Match }) {
   const A = teamById(m.a)
   const B = teamById(m.b)
+  const live = m.status === 'live'
   const total = Math.max(24, m.round)
+  const finished = m.status === 'finished'
   return (
-    <div className={clsx('relative overflow-hidden rounded-3xl border bg-panel p-4', m.round > 0 && !m.done ? 'border-brand/30' : 'border-line')}>
-      <div className="mb-3 flex items-center justify-between text-[11px] font-bold tracking-widest text-dim">
-        <span>{m.map.toUpperCase()}</span>
-        {m.done ? <span className="text-muted">FINAL</span> : m.round > 0 ? <span className="flex items-center gap-1.5 text-brand"><LiveDot /> ROUND {m.round + 1}</span> : <span>EM BREVE</span>}
+    <div className={clsx('relative overflow-hidden rounded-3xl border bg-panel p-4', live ? 'border-brand/30' : 'border-line')}>
+      <div className="mb-3 flex items-center justify-between gap-3 text-[11px] font-bold tracking-widest text-dim">
+        <span className="truncate uppercase">
+          {[m.meta?.tournament, `MD${m.bestOf}`].filter(Boolean).join(' · ')}
+        </span>
+        {finished ? (
+          <span className="text-muted">FINAL</span>
+        ) : m.status === 'void' ? (
+          <span className="text-down">SEM RESULTADO</span>
+        ) : live ? (
+          <span className="flex shrink-0 items-center gap-1.5 text-brand">
+            <LiveDot /> {m.map ? (m.round > 0 ? `${m.map.toUpperCase()} · ROUND ${m.round + 1}` : m.map.toUpperCase()) : 'AO VIVO'}
+          </span>
+        ) : (
+          <span className="shrink-0">{m.beginAt ? timeFmt.format(new Date(m.beginAt)).toUpperCase() : 'EM BREVE'}</span>
+        )}
       </div>
       <div className="flex items-center justify-between">
-        <TeamSide team={A} odd={m.oddA} win={m.done && m.scoreA > m.scoreB} />
+        <TeamSide team={A} odd={m.oddA} win={finished && m.mapsA > m.mapsB} />
+        <div className="text-center">
+          <div className="font-mono text-[10px] font-bold tracking-widest text-dim">SÉRIE</div>
+          <div className="font-display text-xl font-black tabular">
+            {m.mapsA} : {m.mapsB}
+          </div>
+        </div>
         <div className="flex items-center gap-2 font-display text-3xl font-black tabular">
           <motion.span key={`a${m.scoreA}`} initial={{ y: -8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className={m.scoreA >= m.scoreB ? 'text-white' : 'text-white/40'}>
             {m.scoreA}
@@ -155,11 +178,57 @@ function MatchCard({ m }: { m: Match }) {
             {m.scoreB}
           </motion.span>
         </div>
-        <TeamSide team={B} odd={m.oddB} win={m.done && m.scoreB > m.scoreA} right />
+        <TeamSide team={B} odd={m.oddB} win={finished && m.mapsB > m.mapsA} right />
       </div>
-      <div className="mt-4 h-1 overflow-hidden rounded-full bg-white/5">
-        <motion.div className="h-full rounded-full bg-gradient-to-r from-brand to-brand-2" animate={{ width: `${(m.round / total) * 100}%` }} />
-      </div>
+      {live && (
+        <div className="mt-4 h-1 overflow-hidden rounded-full bg-white/5">
+          <motion.div className="h-full rounded-full bg-gradient-to-r from-brand to-brand-2" animate={{ width: `${(m.round / total) * 100}%` }} />
+        </div>
+      )}
+      {m.maps.some((x) => x.status !== 'skipped') && (
+        <div className="mt-3 grid gap-1.5">
+          {m.maps
+            .filter((x) => x.status !== 'skipped')
+            .map((x, i) => (
+              <div key={i} className={clsx('flex items-center justify-between rounded-xl px-3 py-1.5 text-xs', x.status === 'live' ? 'bg-brand/10' : 'bg-panel-2')}>
+                <span className="flex items-center gap-1.5 font-semibold">
+                  {x.status === 'live' && <LiveDot />} {x.name}
+                </span>
+                <span className="font-mono text-dim">
+                  {x.disputed ? (
+                    <span className="text-amber-400">fontes divergem · não pontua</span>
+                  ) : x.partial ? (
+                    <span>vencedor confirmado · rounds pendentes</span>
+                  ) : (
+                    x.halves.map((h) => `${h[0]}-${h[1]}`).join(' · ')
+                  )}
+                </span>
+                <span className="font-mono font-bold tabular">
+                  {x.status === 'upcoming' ? '—' : x.partial && x.winner && x.a + x.b === 0 ? (
+                    <span className="text-up">{x.winner === 'a' ? A.tag : B.tag} venceu</span>
+                  ) : (
+                    <>
+                      <span className={x.a > x.b ? 'text-white' : 'text-white/50'}>{x.a}</span>
+                      <span className="text-white/30"> : </span>
+                      <span className={x.b > x.a ? 'text-white' : 'text-white/50'}>{x.b}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
+      {m.conflict && (
+        <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-300">
+          Divergência entre as fontes: {m.conflict}. O trecho divergente não pontua até as fontes baterem.
+        </div>
+      )}
+      {m.url && (
+        <a href={m.url} target="_blank" rel="noreferrer noopener" className="mt-3 flex items-center gap-1 text-[11px] text-dim hover:text-white">
+          Fontes: {(m.sources ?? []).join(' + ')} <ExternalLink className="size-3" />
+          {m.syncedAt && <span className="ml-auto">atualizado {new Date(m.syncedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
+        </a>
+      )}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FORMATIONS, setCatalog, type Catalog } from '@/data/game'
+import { FORMATIONS, playerById, setCatalog, type Catalog } from '@/data/game'
 import { lineupScore, round2 } from '@/data/rules'
 import type { FeedItem, PublicUser, TeamState, TickPayload, WorldPublic } from '@/data/types'
 import { useCatalog } from './CatalogProvider'
@@ -18,7 +18,6 @@ type Action =
   | { type: 'start' }
   | { type: 'finish' }
   | { type: 'next' }
-  | { type: 'speed'; speed: number }
   | { type: 'logout' }
 
 export interface ClientState extends TeamState, Omit<WorldPublic, 'feed'> {
@@ -113,9 +112,6 @@ export function GameProvider({ initial, children }: { initial: { user: PublicUse
         case 'next':
           setWorld(await post<WorldPublic>('/api/round', { action: a.type }))
           break
-        case 'speed':
-          setWorld(await post<WorldPublic>('/api/round', { action: 'speed', speed: a.speed }))
-          break
         case 'logout':
           await post('/api/auth/logout')
           window.location.href = '/'
@@ -131,13 +127,16 @@ export function GameProvider({ initial, children }: { initial: { user: PublicUse
   const value = useMemo<Ctx>(() => {
     const lineupIds = Object.values(team.lineup).filter(Boolean) as string[]
     const mine = new Set(lineupIds)
+    // lances são do time inteiro: destaca as partidas dos times que você escalou
+    const myTeams = new Set(lineupIds.map((id) => playerById(id)?.teamId).filter(Boolean))
+    const myMatches = new Set(world.matches.filter((m) => myTeams.has(m.a) || myTeams.has(m.b)).map((m) => m.id))
     const state: ClientState = {
       ...world,
       ...team,
       user,
       pulses,
       online,
-      feed: world.feed.map((f) => ({ ...f, mine: !!f.playerId && mine.has(f.playerId) })),
+      feed: world.feed.map((f) => ({ ...f, mine: (!!f.playerId && mine.has(f.playerId)) || myMatches.has(f.matchId) })),
     }
     return {
       state,

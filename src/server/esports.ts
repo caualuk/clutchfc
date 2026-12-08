@@ -23,6 +23,7 @@ function mapMatch(m: PSMatch): EsportsMatch {
     tournament: m.tournament?.name ?? '',
     serie: m.serie?.full_name ?? m.serie?.name ?? '',
     stream,
+    source: 'pandascore',
   }
 }
 
@@ -113,7 +114,13 @@ export async function getEsports(): Promise<EsportsFeed> {
 /** estatísticas reais do jogador (plano Historical); null quando indisponível */
 export async function getPlayerStats(playerId: string): Promise<{ stats: { label: string; value: string }[] | null; note: string | null }> {
   const p = PLAYERS.find((x) => x.id === playerId)
-  if (!p?.extId) return { stats: null, note: p?.role === 'COACH' ? 'Coach representa a comissão técnica do time.' : 'Jogador fictício (modo demonstração).' }
+  if (!p?.extId) {
+    const note =
+      p?.role === 'COACH'
+        ? 'Coach representa a comissão técnica do time.'
+        : 'Jogador fictício (modo demonstração).'
+    return { stats: null, note }
+  }
   try {
     const s = await ps<Record<string, unknown>>(`/csgo/players/${p.extId}/stats`, {}, 3600)
     const totals = (s.stats as { totals?: Record<string, number>; per_game_averages?: Record<string, number> } | undefined) ?? {}

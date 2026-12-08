@@ -25,7 +25,7 @@ export function demoVariation(id: string) {
   return +(((Math.abs(h) % 600) / 100 - 1.6).toFixed(2))
 }
 
-/** mini simulação para a vitrine: lances aleatórios a cada ~1s */
+/** animação ilustrativa da vitrine da landing (não é usada no jogo): rounds e mapas a cada ~1s */
 export function useDemoLive(ids: string[], active = true, captain?: string) {
   const [points, setPoints] = useState<Record<string, number>>({})
   const [pulses, setPulses] = useState<Record<string, { delta: number; n: number }>>({})
@@ -37,7 +37,7 @@ export function useDemoLive(ids: string[], active = true, captain?: string) {
     const t = setInterval(() => {
       n.current++
       const id = list[Math.floor(Math.random() * list.length)]
-      const pool: Scout[] = ['K', 'K', 'K', 'HS', 'A', 'D', 'EK', 'K3', 'CL', 'PL']
+      const pool: Scout[] = ['RW', 'RW', 'RW', 'RL', 'RW', 'HW', 'RL', 'MW']
       const s = pool[Math.floor(Math.random() * pool.length)]
       const d = SCOUTS[s].pts
       setPoints((p) => ({ ...p, [id]: +((p[id] ?? 0) + d).toFixed(2) }))

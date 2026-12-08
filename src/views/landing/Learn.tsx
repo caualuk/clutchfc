@@ -15,12 +15,12 @@ import { Coin, Trophy } from '../../three/models'
 
 // ------------------------------------------------------------------ Funções
 const ROLES: { role: Role; icon: typeof Crosshair; name: string; what: string; scores: string; tip: string }[] = [
-  { role: 'AWP', icon: Crosshair, name: 'AWPer', what: 'Usa o rifle de precisão (AWP). Segura ângulos longos e abre rounds com um tiro.', scores: 'Muitas kills e headshots', tip: 'Melhor candidato a capitão.' },
-  { role: 'ENTRY', icon: Footprints, name: 'Entry', what: 'É o primeiro a entrar no bomb site. Troca a vida pela informação e pelo espaço.', scores: 'Entry kills (+1,5)', tip: 'Arrisca mais: pontua alto ou morre cedo.' },
-  { role: 'LURKER', icon: Eye, name: 'Lurker', what: 'Joga sozinho do outro lado do mapa, pega rotações e flancos.', scores: 'Clutches (+3) e kills tardias', tip: 'Ótimo em times que vencem muitos rounds.' },
-  { role: 'IGL', icon: Flag, name: 'IGL', what: 'O "capitão" de verdade: chama as táticas do time durante a partida.', scores: 'Plants, assistências e vitórias', tip: 'Pontua menos, mas é estável e barato.' },
-  { role: 'SUPORTE', icon: Shield, name: 'Suporte', what: 'Joga granadas (smoke, flash, molotov) para abrir espaço aos companheiros.', scores: 'Assistências (+0,5) e defuses', tip: 'Bom custo-benefício para fechar o orçamento.' },
-  { role: 'COACH', icon: ClipboardList, name: 'Coach', what: 'O técnico. Não joga, mas prepara e ajusta o time.', scores: 'Round vencido +0,8 · perdido −0,3', tip: 'Escolha o coach do time favorito (menor odd).' },
+  { role: 'AWP', icon: Crosshair, name: 'AWPer', what: 'Usa o rifle de precisão (AWP). Segura ângulos longos e abre rounds com um tiro.', scores: 'Resultado real do time', tip: 'Peça cara dos times favoritos.' },
+  { role: 'ENTRY', icon: Footprints, name: 'Entry', what: 'É o primeiro a entrar no bomb site. Troca a vida pela informação e pelo espaço.', scores: 'Resultado real do time', tip: 'Escolha entries de times que vencem muitos rounds.' },
+  { role: 'LURKER', icon: Eye, name: 'Lurker', what: 'Joga sozinho do outro lado do mapa, pega rotações e flancos.', scores: 'Resultado real do time', tip: 'Ótimo em times que vencem muitos rounds.' },
+  { role: 'IGL', icon: Flag, name: 'IGL', what: 'O "capitão" de verdade: chama as táticas do time durante a partida.', scores: 'Resultado real do time', tip: 'Costuma ser barato: bom para fechar o orçamento.' },
+  { role: 'SUPORTE', icon: Shield, name: 'Suporte', what: 'Joga granadas (smoke, flash, molotov) para abrir espaço aos companheiros.', scores: 'Resultado real do time', tip: 'Bom custo-benefício para fechar o orçamento.' },
+  { role: 'COACH', icon: ClipboardList, name: 'Coach', what: 'O técnico. Não joga, mas prepara e ajusta o time.', scores: 'Resultado real do time', tip: 'Escolha o coach do time favorito (menor odd).' },
 ]
 
 export function RolesGlossary() {
@@ -60,13 +60,14 @@ export function RolesGlossary() {
 }
 
 // ------------------------------------------------------------------ Simulador de pontos
-const PLAYER_SCOUTS: Scout[] = ['K', 'HS', 'A', 'EK', 'K3', 'ACE', 'CL', 'PL', 'MVP', 'D']
-const COACH_SCOUTS: Scout[] = ['RW', 'RL']
+// a pontuação vem do resultado real do time: todo jogador (e o coach) recebe os scouts do próprio time
+const PLAYER_SCOUTS: Scout[] = ['RW', 'RL', 'HW', 'MW', 'ML', 'SW', 'ZB']
+const COACH_SCOUTS: Scout[] = PLAYER_SCOUTS
 const PRESETS: { name: string; coach?: boolean; counts: Partial<Record<Scout, number>> }[] = [
-  { name: 'Mapa normal de um AWPer', counts: { K: 20, HS: 6, A: 3, EK: 4, K3: 2, MVP: 4, D: 15 } },
-  { name: 'Entry agressivo', counts: { K: 17, HS: 9, A: 4, EK: 7, D: 18 } },
-  { name: 'Noite do ACE', counts: { K: 26, HS: 12, EK: 3, K3: 2, ACE: 1, CL: 2, MVP: 6, D: 12 } },
-  { name: 'Coach vencendo 13x7', coach: true, counts: { RW: 13, RL: 7 } },
+  { name: 'Vitória 2–0 (13–7, 13–10)', counts: { RW: 26, RL: 17, HW: 3, MW: 2, SW: 1 } },
+  { name: 'Derrota apertada 1–2', counts: { RW: 32, RL: 37, HW: 2, MW: 1, ML: 2 } },
+  { name: 'Zebra no MD1 (13–9)', counts: { RW: 13, RL: 9, HW: 1, MW: 1, SW: 1, ZB: 1 } },
+  { name: 'MD1 perdido (8–13)', counts: { RW: 8, RL: 13, ML: 1 } },
 ]
 
 export function ScoreLab() {
@@ -83,8 +84,10 @@ export function ScoreLab() {
     <section id="simulador" className="border-y border-line bg-ink-2 py-28">
       <div className="mx-auto max-w-6xl px-5">
         <div className="mb-3 font-mono text-xs font-bold tracking-[0.3em] text-brand">SIMULADOR DE PONTOS</div>
-        <SplitText as="h2" scroll text={'Monte um mapa e veja\nquanto ele vale.'} className="font-display text-4xl font-black tracking-tight md:text-6xl" />
-        <p className="mt-5 max-w-xl text-lg text-muted">Some lances, ligue o capitão e entenda de onde vem cada ponto. Comece por um exemplo pronto:</p>
+        <SplitText as="h2" scroll text={'Monte uma partida e veja\nquanto ela vale.'} className="font-display text-4xl font-black tracking-tight md:text-6xl" />
+        <p className="mt-5 max-w-xl text-lg text-muted">
+          A pontuação vem do <b className="text-white">resultado real</b> do time do jogador: rounds, halves, mapas e a série. Ligue o capitão e entenda de onde vem cada ponto. Comece por um exemplo pronto:
+        </p>
 
         <div className="mt-6 flex flex-wrap gap-2">
           {PRESETS.map((p) => (
@@ -113,7 +116,7 @@ export function ScoreLab() {
                     key={String(l)}
                     onClick={() => {
                       setCoach(v as boolean)
-                      setCounts(v ? { RW: 13, RL: 9 } : PRESETS[0].counts)
+                      setCounts(PRESETS[0].counts)
                     }}
                     className={clsx('rounded-lg px-4 py-1.5 transition', coach === v ? 'bg-brand text-ink' : 'text-dim hover:text-white')}
                   >
@@ -162,7 +165,7 @@ export function ScoreLab() {
               <Coin scale={1.1} spin={0.6 + Math.min(4, Math.abs(total) / 15)} />
             </Stage>
             <div className="relative">
-              <div className="text-xs font-bold tracking-widest text-dim">PONTUAÇÃO DO MAPA</div>
+              <div className="text-xs font-bold tracking-widest text-dim">PONTUAÇÃO DA PARTIDA</div>
               <div className={clsx('mt-2 font-display text-6xl font-black', total >= 0 ? 'text-up' : 'text-down')}>
                 <CountUp to={total} decimals={2} duration={0.5} />
               </div>
@@ -200,9 +203,9 @@ export function ScoreLab() {
 // ------------------------------------------------------------------ Quiz
 const QUIZ = [
   { q: 'Quanto vale o que o seu capitão faz?', opts: ['O mesmo que os outros', '1,5x', '2x'], a: 1, why: 'Todos os pontos do capitão são multiplicados por 1,5.' },
-  { q: 'Seu Entry abriu o round com um abate de headshot. Quanto ele fez?', opts: ['1,00', '2,90', '2,50'], a: 1, why: 'Kill (+1) + Headshot (+0,4) + Entry kill (+1,5) = 2,90.' },
+  { q: 'O time do seu jogador venceu um MD1 por 13 a 9 (sem zebra) e levou um half. Quanto ele fez?', opts: ['10,00', '11,00', '13,00'], a: 1, why: '13 rounds (+3,9) − 9 rounds perdidos (−0,9) + half (+1) + mapa (+3) + série (+4) = 11,00.' },
   { q: 'Quando um jogador valoriza?', opts: ['Sempre que joga', 'Quando o time vence', 'Quando passa da pontuação mínima'], a: 2, why: 'O preço sobe se ele pontuar acima do mínimo para valorizar.' },
-  { q: 'Quem pontua por round vencido do time?', opts: ['Coach', 'IGL', 'Suporte'], a: 0, why: 'O Coach ganha +0,8 por round vencido e perde 0,3 por round perdido.' },
+  { q: 'De onde vêm os pontos?', opts: ['De uma simulação', 'Do resultado real da partida', 'Das odds'], a: 1, why: 'Mapas e séries vêm do placar real (PandaScore); rounds e halves contam quando a fonte informa.' },
 ]
 
 export function Quiz() {
