@@ -8,6 +8,7 @@ import { Label } from './Label'
 import type { ReactNode } from 'react'
 import { playerById, ROLE_LABEL, type Formation } from '../data/game'
 import { C4, Crate, Smoke, Token3D } from './models'
+import { PLANT_B, SiteB } from './SiteB'
 
 export const MAP_W = 10
 export const MAP_D = 14
@@ -64,14 +65,13 @@ export function MapGround() {
 
       {/* sites e corredores */}
       <Zone x={-2.85} z={-4.95} w={3.25} d={3} opacity={0.05} />
-      <Zone x={2.85} z={-4.95} w={3.25} d={3} opacity={0.05} />
       <Zone x={0} z={-0.4} w={2} d={4.75} opacity={0.035} />
       <Zone x={0} z={5.2} w={5.5} d={2.45} opacity={0.035} />
       <SiteLabel x={-2.85} z={-4.95}>A</SiteLabel>
-      <SiteLabel x={2.85} z={-4.95}>B</SiteLabel>
+      <SiteB />
 
-      {/* círculos de bomba */}
-      {[-2.85, 2.85].map((x) => (
+      {/* círculo de bomba do A (o B tem a zona quadrada da Mirage) */}
+      {[-2.85].map((x) => (
         <mesh key={x} position={[x, 0.02, -4.95]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.55, 0.62, 48]} />
           <meshBasicMaterial color="#FF6A13" transparent opacity={0.45} />
@@ -80,9 +80,7 @@ export function MapGround() {
 
       {/* paredes baixas */}
       <Wall x={-2.85} z={-6.55} w={3.4} d={0.15} />
-      <Wall x={2.85} z={-6.55} w={3.4} d={0.15} />
       <Wall x={-4.55} z={-4.95} w={0.15} d={3.2} />
-      <Wall x={4.55} z={-4.95} w={0.15} d={3.2} />
       <Wall x={-1.05} z={-0.4} w={0.15} d={4.6} h={0.7} />
       <Wall x={1.05} z={-0.4} w={0.15} d={4.6} h={0.7} />
       <Wall x={-3.6} z={0.1} w={0.15} d={3.4} />
@@ -92,7 +90,6 @@ export function MapGround() {
       {/* caixas */}
       <Crate position={[-3.9, 0, -3.9]} />
       <Crate position={[-3.3, 0, -3.9]} size={0.45} />
-      <Crate position={[3.9, 0, -5.9]} />
       <Crate position={[1.6, 0, -2.6]} size={0.5} />
       <Crate position={[-1.6, 0, 2.4]} size={0.55} />
       <Crate position={[2.4, 0, 3.6]} />
@@ -119,7 +116,7 @@ export function Arena({ formation, lineup, captainId, points = {}, pulses = {}, 
   return (
     <group>
       <MapGround />
-      {planted && <C4 position={[planted === 'A' ? -2.85 : 2.85, 0, -4.95]} rotation={0.6} scale={0.8} />}
+      {planted && <C4 position={planted === 'A' ? [-2.85, 0, -4.95] : PLANT_B} rotation={0.6} scale={0.8} />}
       {formation.slots.map((s) => {
         const pid = lineup[s.key]
         const p = pid ? playerById(pid) : undefined
