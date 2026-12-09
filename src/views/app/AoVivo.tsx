@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { ArrowRight, ExternalLink, Flag, Map as MapIcon, Play } from 'lucide-react'
+import { ArrowRight, Flag, Map as MapIcon, Play } from 'lucide-react'
 import { playerById, teamById } from '../../data/game'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Button, LiveDot, PlayerAvatar, TeamBadge } from '../../components/ui'
@@ -143,6 +143,10 @@ function MatchCard({ m }: { m: Match }) {
   const live = m.status === 'live'
   const total = Math.max(24, m.round)
   const finished = m.status === 'finished'
+  // placar de rounds só aparece quando a fonte informa rounds de algum mapa
+  const roundsKnown = m.maps.some((x) => !x.partial) || m.scoreA + m.scoreB > 0
+  // partida em andamento sem leitura nova há mais de 5 min: avisa que o dado pode estar atrasado
+  const stale = live && !!m.syncedAt && Date.now() - m.syncedAt > 5 * 60_000
   return (
     <div className={clsx('relative overflow-hidden rounded-3xl border bg-panel p-4', live ? 'border-brand/30' : 'border-line')}>
       <div className="mb-3 flex items-center justify-between gap-3 text-[11px] font-bold tracking-widest text-dim">
@@ -169,6 +173,7 @@ function MatchCard({ m }: { m: Match }) {
             {m.mapsA} : {m.mapsB}
           </div>
         </div>
+        {roundsKnown && (
         <div className="flex items-center gap-2 font-display text-3xl font-black tabular">
           <motion.span key={`a${m.scoreA}`} initial={{ y: -8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className={m.scoreA >= m.scoreB ? 'text-white' : 'text-white/40'}>
             {m.scoreA}
@@ -178,9 +183,10 @@ function MatchCard({ m }: { m: Match }) {
             {m.scoreB}
           </motion.span>
         </div>
+        )}
         <TeamSide team={B} odd={m.oddB} win={finished && m.mapsB > m.mapsA} right />
       </div>
-      {live && (
+      {live && roundsKnown && (
         <div className="mt-4 h-1 overflow-hidden rounded-full bg-white/5">
           <motion.div className="h-full rounded-full bg-gradient-to-r from-brand to-brand-2" animate={{ width: `${(m.round / total) * 100}%` }} />
         </div>
@@ -198,13 +204,13 @@ function MatchCard({ m }: { m: Match }) {
                   {x.disputed ? (
                     <span className="text-amber-400">fontes divergem · não pontua</span>
                   ) : x.partial ? (
-                    <span>vencedor confirmado · rounds pendentes</span>
+                    <span>{x.status === 'finished' ? 'placar de rounds não informado' : x.status === 'live' ? 'em andamento' : 'a jogar'}</span>
                   ) : (
                     x.halves.map((h) => `${h[0]}-${h[1]}`).join(' · ')
                   )}
                 </span>
                 <span className="font-mono font-bold tabular">
-                  {x.status === 'upcoming' ? '—' : x.partial && x.winner && x.a + x.b === 0 ? (
+                  {x.status === 'upcoming' || (x.partial && !x.winner) ? '—' : x.partial && x.winner && x.a + x.b === 0 ? (
                     <span className="text-up">{x.winner === 'a' ? A.tag : B.tag} venceu</span>
                   ) : (
                     <>
@@ -223,11 +229,14 @@ function MatchCard({ m }: { m: Match }) {
           Divergência entre as fontes: {m.conflict}. O trecho divergente não pontua até as fontes baterem.
         </div>
       )}
-      {m.url && (
-        <a href={m.url} target="_blank" rel="noreferrer noopener" className="mt-3 flex items-center gap-1 text-[11px] text-dim hover:text-white">
-          Fontes: {(m.sources ?? []).join(' + ')} <ExternalLink className="size-3" />
-          {m.syncedAt && <span className="ml-auto">atualizado {new Date(m.syncedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
-        </a>
+      {m.syncedAt && (
+        <div className={clsx('mt-3 flex items-center gap-1 text-[11px]', stale ? 'text-amber-400' : 'text-dim')}>
+          Fonte: {(m.sources ?? []).join(' + ')}
+          <span className="ml-auto">
+            {stale ? 'sem atualização desde ' : 'atualizado '}
+            {new Date(m.syncedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+          </span>
+        </div>
       )}
     </div>
   )

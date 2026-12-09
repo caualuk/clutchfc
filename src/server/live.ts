@@ -47,13 +47,20 @@ function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }): Mat
   const games = [...(p.games ?? [])].sort((x, y) => x.position - y.position)
   const maps: LiveMap[] = games.map((g) => {
     const finished = g.finished || g.status === 'finished'
-    const status: LiveMap['status'] = finished ? 'finished' : g.status === 'running' ? 'live' : 'upcoming'
+    // série encerrada: mapa que não chegou a ser jogado não existe para a pontuação
+    const status: LiveMap['status'] = finished ? 'finished' : g.status === 'running' ? 'live' : p.status === 'finished' || p.status === 'canceled' ? 'skipped' : 'upcoming'
     // a PandaScore gratuita não informa rounds: placar de rounds fica pendente (partial)
     return { name: g.map?.name || `Mapa ${g.position}`, a: 0, b: 0, halves: [], status, winner: finished ? sideOf(g.winner?.id) : undefined, partial: true }
   })
   const score = (side: 'a' | 'b') => p.results.find((r) => sideOf(r.team_id) === side)?.score ?? 0
   const status: Match['status'] =
-    p.status === 'finished' ? 'finished' : p.status === 'running' ? 'live' : p.status === 'canceled' ? 'void' : Date.now() >= Date.parse(m.beginAt ?? '') ? 'live' : 'upcoming'
+    p.status === 'finished'
+      ? 'finished'
+      : p.status === 'running'
+        ? 'live'
+        : p.status === 'canceled' || p.status === 'postponed'
+          ? 'void'
+          : 'upcoming'
   const current = maps.find((x) => x.status === 'live') ?? [...maps].reverse().find((x) => x.status === 'finished')
   return {
     ...m,
@@ -75,20 +82,13 @@ function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }): Mat
 
 async function psState(matches: Match[]): Promise<PSMatch[]> {
   if (!hasPandaScore()) return []
-  const running = await ps<PSMatch[]>('/csgo/matches/running', { per_page: 100 }, 30)
-  const have = new Set(running.map((r) => r.id))
-  const extra: PSMatch[] = []
-  // partidas que já deviam ter começado e não estão "running": busca o estado direto (pode ter acabado)
-  for (const m of matches) {
-    const id = m.meta?.extId
-    if (!id || have.has(id) || m.done || Date.now() < Date.parse(m.beginAt ?? '')) continue
-    try {
-      extra.push(await ps<PSMatch>(`/csgo/matches/${id}`, {}, 60))
-    } catch {
-      /* tenta de novo na próxima leitura */
-    }
-  }
-  return [...running, ...extra]
+  // estado atual de cada partida da rodada, pelo id, numa requisição só (inclui as já encerradas)
+  const ids = [...new Set(matches.map((m) => m.meta?.extId).filter((x): x is number => typeof x === 'number'))]
+  const byId = ids.length ? await ps<PSMatch[]>('/csgo/matches', { 'filter[id]': ids.join(','), per_page: 100 }, 25) : []
+  // partidas sem id externo: procura pelos times entre as que estão em andamento
+  if (matches.every((m) => typeof m.meta?.extId === 'number')) return byId
+  const running = await ps<PSMatch[]>('/csgo/matches/running', { per_page: 100 }, 25)
+  return [...byId, ...running.filter((r) => !ids.includes(r.id))]
 }
 
 /** atualiza as partidas com o estado real. Partidas encerradas não são consultadas de novo. */
@@ -99,17 +99,17 @@ export async function refreshMatches(matches: Match[], teamName: (id: string) =>
   try {
     list = await psState(pending)
   } catch (e) {
-    console.warn('[live] PandaScore indisponível:', (e as Error).message)
+    console.warn('[live] PandaScore indisponível nesta leitura — placar mantido do último dado:', (e as Error).message)
   }
   return matches.map((m) => {
     if (m.done) return m
     const hit = psFor(m, [teamName(m.a), teamName(m.b)], list)
     let next = hit ? fromPs(m, hit) : m
     const begin = Date.parse(next.beginAt ?? '')
-    if (!next.done && begin && Date.now() - begin > VOID_AFTER_MS && !next.maps.some((x) => x.status === 'live')) {
+    // anula só se a fonte nunca informou nada sobre a partida (sem leitura nenhuma)
+    if (!next.done && !next.syncedAt && begin && Date.now() - begin > VOID_AFTER_MS) {
       next = { ...next, status: 'void', done: true }
     }
-    if (next.status === 'upcoming' && begin && Date.now() >= begin) next = { ...next, status: 'live' }
     return next
   })
 }
