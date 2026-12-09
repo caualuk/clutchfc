@@ -160,6 +160,8 @@ export interface EsportsTournament {
   serie: string
   tier: string | null
   prizepool: string | null
+  /** premiação convertida para dólar (aprox.), usada na ordenação */
+  prizeUsd: number | null
   beginAt: string | null
   endAt: string | null
   teams: EsportsTeam[]

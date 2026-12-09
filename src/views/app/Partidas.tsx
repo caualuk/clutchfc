@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { BadgeCheck, CalendarClock, CircleDot, TriangleAlert, ExternalLink, Info, ListChecks, Medal, RefreshCw, Swords, Trophy, Tv, Users } from 'lucide-react'
+import { BadgeCheck, Crown, CalendarClock, CircleDot, TriangleAlert, ExternalLink, Info, ListChecks, Medal, RefreshCw, Swords, Trophy, Tv, Users } from 'lucide-react'
 import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '../../data/types'
 import { useGame } from '../../store/GameProvider'
 import { LiveDot } from '../../components/ui'
@@ -41,21 +41,33 @@ function Logo({ src, name, size = 40 }: { src: string | null; name: string; size
   )
 }
 
-function TeamSide({ team, won, right }: { team: EsportsTeam | null; won: boolean; right?: boolean }) {
+function TeamSide({ team, won, lost, right }: { team: EsportsTeam | null; won: boolean; lost?: boolean; right?: boolean }) {
   return (
-    <div className={clsx('flex min-w-0 flex-1 items-center gap-3', right && 'flex-row-reverse text-right')}>
-      <Logo src={team?.logo ?? null} name={team?.acronym ?? team?.name ?? 'TBD'} />
+    <div className={clsx('flex min-w-0 flex-1 items-center gap-3 transition', right && 'flex-row-reverse text-right', lost && 'opacity-45 grayscale')}>
+      <span className={clsx('relative rounded-xl', won && 'ring-2 ring-up ring-offset-2 ring-offset-panel')}>
+        <Logo src={team?.logo ?? null} name={team?.acronym ?? team?.name ?? 'TBD'} />
+      </span>
       <div className="min-w-0">
         <div className={clsx('truncate font-bold', won ? 'text-up' : 'text-white')}>{team?.name ?? 'A definir'}</div>
-        <div className="text-xs text-dim">{team?.acronym ?? ''}</div>
+        {won ? (
+          <div className={clsx('flex items-center gap-1 text-[10px] font-black tracking-widest text-up', right && 'justify-end')}>
+            <Crown className="size-3" /> VENCEDOR
+          </div>
+        ) : (
+          <div className="text-xs text-dim">{team?.acronym ?? ''}</div>
+        )}
       </div>
     </div>
   )
 }
 
+const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+
 function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
   const running = m.status === 'running'
   const finished = m.status === 'finished'
+  const winA = finished && m.winnerId != null && m.winnerId === m.teams[0]?.id
+  const winB = finished && m.winnerId != null && m.winnerId === m.teams[1]?.id
   return (
     <motion.div
       layout
@@ -103,12 +115,20 @@ function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
         </div>
       </div>
       <div className="flex items-center gap-3">
-        <TeamSide team={m.teams[0]} won={finished && m.winnerId === m.teams[0]?.id} />
-        <div className="shrink-0 text-center">
-          <div className="font-display text-2xl font-black tabular">{running || finished ? `${m.score[0]} : ${m.score[1]}` : 'vs'}</div>
-          <div className="font-mono text-[10px] text-dim">MD{m.bestOf}</div>
+        <TeamSide team={m.teams[0]} won={winA} lost={finished && winB} />
+        <div className={clsx('shrink-0 rounded-2xl px-3 py-1 text-center', finished && 'bg-white/5')}>
+          {running || finished ? (
+            <div className="font-display text-2xl font-black tabular">
+              <span className={clsx(winA ? 'text-up' : finished ? 'text-white/40' : '')}>{m.score[0]}</span>
+              <span className="mx-1.5 text-white/30">:</span>
+              <span className={clsx(winB ? 'text-up' : finished ? 'text-white/40' : '')}>{m.score[1]}</span>
+            </div>
+          ) : (
+            <div className="font-display text-2xl font-black">vs</div>
+          )}
+          <div className="font-mono text-[10px] text-dim">{finished ? `FINAL · MD${m.bestOf}` : `MD${m.bestOf}`}</div>
         </div>
-        <TeamSide team={m.teams[1]} won={finished && m.winnerId === m.teams[1]?.id} right />
+        <TeamSide team={m.teams[1]} won={winB} lost={finished && winA} right />
       </div>
       {(m.stream || m.tournament) && (
         <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs text-dim">
@@ -147,7 +167,9 @@ function TournamentCard({ t }: { t: EsportsTournament }) {
         </div>
         <div className="flex items-center gap-2 text-muted">
           <Medal className="size-4 text-dim" />
-          <span className="truncate">{t.prizepool ?? 'Premiação não informada'}</span>
+          <span className={clsx('truncate', t.prizeUsd && 'font-bold text-white')} title={t.prizepool ?? undefined}>
+            {t.prizeUsd ? `${/dollar/i.test(t.prizepool ?? '') ? '' : '≈ '}${usd.format(t.prizeUsd)}` : 'Premiação não informada'}
+          </span>
         </div>
       </div>
       {t.teams.length > 0 && (

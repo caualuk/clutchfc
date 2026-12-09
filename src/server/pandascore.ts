@@ -71,6 +71,8 @@ export interface PSMatch {
   begin_at: string | null
   scheduled_at: string | null
   number_of_games: number
+  forfeit?: boolean
+  videogame?: { slug: string } | null
   winner_id: number | null
   opponents: { type: string; opponent: PSTeam }[]
   results: { team_id: number; score: number }[]
@@ -93,6 +95,7 @@ export interface PSGame {
 }
 export interface PSTournament {
   id: number
+  videogame?: { slug: string } | null
   name: string
   tier: string | null
   prizepool: string | null

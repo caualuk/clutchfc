@@ -27,6 +27,27 @@ function mapMatch(m: PSMatch): EsportsMatch {
   }
 }
 
+/** cotação aproximada para comparar premiações em moedas diferentes */
+const USD_RATE: Record<string, number> = {
+  'united states dollar': 1, euro: 1.08, 'british pound': 1.27, 'brazilian real': 0.18, 'russian ruble': 0.011,
+  'chinese yuan': 0.14, 'polish zloty': 0.25, 'australian dollar': 0.66, 'canadian dollar': 0.73, 'swedish krona': 0.095,
+  'danish krone': 0.145, 'turkish lira': 0.03, 'ukrainian hryvnia': 0.024, 'kazakhstani tenge': 0.002, 'indian rupee': 0.012,
+  'japanese yen': 0.0067, 'south korean won': 0.00072, 'mongolian tugrik': 0.0003, 'argentine peso': 0.001,
+}
+
+/** "10,000 United States Dollar" → 10000 (em dólar) */
+export function prizeToUsd(prize: string | null): number | null {
+  if (!prize) return null
+  const m = prize.trim().match(/^([\d.,\s]+)\s*(.*)$/)
+  if (!m) return null
+  const amount = Number(m[1].replace(/[^\d]/g, ''))
+  if (!amount) return null
+  return amount * (USD_RATE[m[2].trim().toLowerCase()] ?? 1)
+}
+
+/** só Counter-Strike (a PandaScore usa o slug "cs-go" também para o CS2) */
+const isCS = (x: { videogame?: { slug: string } | null }) => !x.videogame || ['cs-go', 'cs-2', 'cs2', 'counter-strike'].includes(x.videogame.slug)
+
 function mapTournament(t: PSTournament, status: EsportsTournament['status']): EsportsTournament {
   return {
     id: t.id,
@@ -36,6 +57,7 @@ function mapTournament(t: PSTournament, status: EsportsTournament['status']): Es
     serie: t.serie?.full_name ?? '',
     tier: t.tier,
     prizepool: t.prizepool,
+    prizeUsd: prizeToUsd(t.prizepool),
     beginAt: t.begin_at,
     endAt: t.end_at,
     teams: (t.teams ?? []).map((x) => mapTeam(x)!),
@@ -77,6 +99,7 @@ function demoFeed(): EsportsFeed {
         serie: 'Temporada 2026',
         tier: 's',
         prizepool: '1,000,000 United States Dollar',
+        prizeUsd: 1_000_000,
         beginAt: new Date(now - 3 * 86400_000).toISOString(),
         endAt: new Date(now + 9 * 86400_000).toISOString(),
         teams: t,
@@ -92,18 +115,24 @@ export async function getEsports(): Promise<EsportsFeed> {
     const [running, upcoming, past, tRunning, tUpcoming] = await Promise.all([
       ps<PSMatch[]>('/csgo/matches/running', { per_page: 20 }, 60),
       ps<PSMatch[]>('/csgo/matches/upcoming', { per_page: 30, sort: 'begin_at' }, 300),
-      ps<PSMatch[]>('/csgo/matches/past', { per_page: 30, sort: '-begin_at' }, 600),
-      ps<PSTournament[]>('/csgo/tournaments/running', { per_page: 20 }, 900),
-      ps<PSTournament[]>('/csgo/tournaments/upcoming', { per_page: 10 }, 1800),
+      // só partidas disputadas de fato: sem canceladas e sem W.O. (que vêm 0 : 0)
+      ps<PSMatch[]>('/csgo/matches/past', { per_page: 40, sort: '-begin_at', 'filter[status]': 'finished', 'filter[forfeit]': 'false' }, 600),
+      ps<PSTournament[]>('/csgo/tournaments/running', { per_page: 50 }, 900),
+      ps<PSTournament[]>('/csgo/tournaments/upcoming', { per_page: 50 }, 1800),
     ])
-    const onlyTeams = (m: PSMatch) => m.opponents.length === 2
+    const onlyTeams = (m: PSMatch) => m.opponents.length === 2 && isCS(m)
+    const played = (m: PSMatch) => m.status === 'finished' && !m.forfeit && m.winner_id !== null && m.results.some((r) => r.score > 0)
+    // maior premiação primeiro; sem premiação informada vai para o fim
+    const tournaments = [...tRunning.filter(isCS).map((t) => mapTournament(t, 'running')), ...tUpcoming.filter(isCS).map((t) => mapTournament(t, 'upcoming'))].sort(
+      (a, b) => (b.prizeUsd ?? -1) - (a.prizeUsd ?? -1),
+    )
     return {
       source: 'pandascore',
       fetchedAt: Date.now(),
       running: running.filter(onlyTeams).map(mapMatch),
       upcoming: upcoming.filter(onlyTeams).map(mapMatch),
-      past: past.filter(onlyTeams).map(mapMatch),
-      tournaments: [...tRunning.map((t) => mapTournament(t, 'running')), ...tUpcoming.map((t) => mapTournament(t, 'upcoming'))],
+      past: past.filter((m) => onlyTeams(m) && played(m)).map(mapMatch),
+      tournaments,
     }
   } catch (e) {
     console.warn('[esports] falha na PandaScore:', (e as Error).message)
