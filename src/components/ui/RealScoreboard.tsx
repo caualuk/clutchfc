@@ -7,26 +7,34 @@ import { CAPTAIN_MULT, playerById } from '../../data/game'
 import type { RealGame, RealMatchStats, RealPlayerLine } from '../../data/types'
 import { fmt, useGame } from '../../store/GameProvider'
 import { ScoreboardUnavailable } from './Scoreboard'
+import { fetchJson } from '../../lib/fetchJson'
 
 /** busca as stats reais da partida; enquanto não for final, atualiza a cada 90 s */
 export function useRealStats(psId: number | string | null | undefined) {
   const [stats, setStats] = useState<RealMatchStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     setStats(null)
     setLoading(true)
+    setFailed(false)
     if (psId == null || !/^\d+$/.test(String(psId))) return setLoading(false)
     let alive = true
     let timer: ReturnType<typeof setTimeout>
     const load = () =>
-      fetch(`/api/esports/match/${psId}/stats`, { cache: 'no-store' })
-        .then((r) => r.json())
-        .then((d: { stats: RealMatchStats | null }) => {
+      fetchJson<{ stats: RealMatchStats | null }>(`/api/esports/match/${psId}/stats`)
+        .then((d) => {
           if (!alive) return
+          setFailed(false)
           setStats(d.stats)
           if (d.stats && !d.stats.final) timer = setTimeout(load, 90_000)
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!alive) return
+          // falha de conexão não é "partida não coberta": avisa e tenta de novo
+          setFailed(true)
+          timer = setTimeout(load, 15_000)
+        })
         .finally(() => alive && setLoading(false))
     void load()
     return () => {
@@ -34,7 +42,7 @@ export function useRealStats(psId: number | string | null | undefined) {
       clearTimeout(timer)
     }
   }, [psId])
-  return { stats, loading }
+  return { stats, loading, failed }
 }
 
 interface Agg extends RealPlayerLine {
@@ -45,8 +53,10 @@ const COLS = 'grid-cols-[minmax(170px,1.6fr)_80px_repeat(4,44px)_56px_52px_56px_
 
 /** Scoreboard com stats reais (K/A/D, ADR, KAST, rating da fonte) — aba geral e uma por mapa. */
 export function RealScoreboard({ psId, onPlayer }: { psId: number | string | null | undefined; onPlayer: (id: string) => void }) {
-  const { stats, loading } = useRealStats(psId)
+  const { stats, loading, failed } = useRealStats(psId)
   if (loading && !stats) return <div className="h-40 animate-pulse rounded-2xl bg-panel" />
+  if (failed && !stats)
+    return <div className="rounded-2xl border border-dashed border-line p-4 text-center text-sm text-dim">Não foi possível carregar o scoreboard agora. Tentando de novo…</div>
   const games = stats?.games.filter((g) => g.players.length) ?? []
   if (!stats) return <ScoreboardUnavailable uncovered={psId != null && /^\d+$/.test(String(psId))} />
   if (!games.length) return <ScoreboardUnavailable />

@@ -12,6 +12,7 @@ import { PlayerSheet } from './PlayerSheet'
 import { Scoreboard } from './Scoreboard'
 import { RealScoreboard } from './RealScoreboard'
 import { dateTime, relativeTo } from '../../lib/when'
+import { fetchJson } from '../../lib/fetchJson'
 
 function Crest({ team, size = 48 }: { team: EsportsTeam | null; size?: number }) {
   return (
@@ -36,18 +37,25 @@ export function EsportsMatchSheet({ match, onClose }: { match: EsportsMatch | nu
     if (!match) return
     setDetail(null)
     setError(null)
+    let alive = true
+    let loaded = false
     const load = () =>
-      fetch(`/api/esports/match/${encodeURIComponent(String(match.id))}`, { cache: 'no-store' })
-        .then(async (r) => {
-          const d = await r.json()
-          if (!r.ok) throw new Error(d.error ?? 'Detalhes indisponíveis.')
+      fetchJson<EsportsMatchDetail>(`/api/esports/match/${encodeURIComponent(String(match.id))}`)
+        .then((d) => {
+          if (!alive) return
+          loaded = true
+          setError(null)
           setDetail(d)
         })
-        .catch((e: Error) => setError(e.message))
+        // atualização ao vivo que falhou não apaga o que já está na tela
+        .catch((e: Error) => alive && !loaded && setError(e.message))
     void load()
     // partida ao vivo: atualiza os mapas a cada 45 s
     const t = match.status === 'running' ? setInterval(load, 45_000) : undefined
-    return () => clearInterval(t)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
   }, [match])
 
   return (

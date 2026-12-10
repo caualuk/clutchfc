@@ -200,3 +200,28 @@ export async function realStats(psId: number): Promise<RealMatchStats | null> {
   save(stats)
   return stats
 }
+
+// ---------------------------------------------------------------- junção com a API grátis
+const stage = (s: string | undefined, finished?: boolean) => (finished || s === 'finished' ? 2 : s === 'running' ? 1 : 0)
+
+/**
+ * Junta a leitura grátis da PandaScore (rápida, sem rounds) com o corpo vindo do DRAFT5
+ * (com rounds, mas sincronizado a cada ~5 min): mapa a mapa vale o status/vencedor mais
+ * avançado; os rounds do DRAFT5 só entram se aquele mapa está no mesmo ponto nas duas.
+ */
+export function mergeBody(free: PSMatch, body: PSMatch): PSMatch {
+  const freeGames = free.games ?? []
+  const games = freeGames.map((fg) => {
+    const bg = body.games?.find((x) => x.position === fg.position)
+    if (!bg) return fg
+    const fs = stage(fg.status, fg.finished)
+    const bs = stage(bg.status, bg.finished)
+    if (bs > fs) return bg
+    // a grátis está à frente (ex.: mapa acabou de começar/terminar): status dela, sem rounds velhos
+    if (fs > bs) return { ...fg, map: fg.map?.name ? fg.map : bg.map }
+    return { ...bg, winner: bg.winner?.id ? bg.winner : fg.winner }
+  })
+  for (const bg of body.games ?? []) if (!games.some((g) => g.position === bg.position)) games.push(bg)
+  const freeAhead = stage(free.status) > stage(body.status) || free.results.reduce((s, r) => s + r.score, 0) > body.results.reduce((s, r) => s + r.score, 0)
+  return { ...body, status: freeAhead ? free.status : body.status, results: freeAhead ? free.results : body.results, winner_id: freeAhead ? free.winner_id : body.winner_id, games }
+}

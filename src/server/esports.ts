@@ -2,7 +2,7 @@ import 'server-only'
 import { PLAYERS, playerById, TEAMS } from '@/data/game'
 import type { EsportsFeed, EsportsMatch, EsportsMatchDetail, EsportsTeam, EsportsTournament } from '@/data/types'
 import { kvGet, kvSet } from './db'
-import { matchBody } from './draft5'
+import { matchBody, mergeBody } from './draft5'
 import { hasPandaScore, ps, recentRange, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 
 const mapTeam = (t: PSTeam | undefined): EsportsTeam | null => (t ? { id: t.id, name: t.name, acronym: t.acronym, logo: t.image_url } : null)
@@ -33,8 +33,11 @@ async function withRounds(list: PSMatch[]): Promise<EsportsMatch[]> {
       const got = await matchBody(m.id).catch(() => null)
       if (!got?.body) return base
       const same = sameSeries(m, got.body)
-      // série diferente: a DRAFT5 pode estar um pouco atrás; mostra os rounds só se a série bate
-      return same ? { ...base, maps: mapsOf(m, got.body), verified: true } : { ...base, verified: false }
+      const total = (x: PSMatch) => x.results.reduce((s, r) => s + r.score, 0)
+      // mesmo ponto da série com placares diferentes: fontes divergem, nada de rounds
+      if (!same && total(m) === total(got.body)) return { ...base, verified: false }
+      // DRAFT5 sincroniza a cada ~5 min: junta mapa a mapa com a leitura grátis (mais rápida)
+      return { ...base, maps: mapsOf(m, mergeBody(m, got.body)), verified: same || undefined }
     }),
   )
 }
@@ -246,7 +249,8 @@ export async function getMatchDetail(id: string): Promise<EsportsMatchDetail | n
   const teams = ids.length ? await ps<PSTeam[]>('/csgo/teams', { 'filter[id]': ids.join(','), per_page: 10 }, 3600) : []
   // rounds e nome de cada mapa (DRAFT5), só quando a série bate com a PandaScore
   const got = m.status === 'not_started' ? null : await matchBody(m.id).catch(() => null)
-  const body = got?.body && sameSeries(m, got.body) ? got.body : null
+  const total = (x: PSMatch) => x.results.reduce((s, r) => s + r.score, 0)
+  const body = got?.body && (sameSeries(m, got.body) || total(m) !== total(got.body)) ? mergeBody(m, got.body) : null
   return {
     matchId: m.id,
     games: [...((m as unknown as { games?: PSGame[] }).games ?? [])]
@@ -256,6 +260,7 @@ export async function getMatchDetail(id: string): Promise<EsportsMatchDetail | n
         const rounds = bg?.rounds_score?.length ? Object.fromEntries(bg.rounds_score.map((r) => [String(r.team_id), r.score])) : null
         // a leitura do DRAFT5 pode estar à frente (mapa já começou)
         const status = g.status === 'not_started' && bg?.status === 'running' ? 'running' : g.status
+        // rounds só do mesmo ponto do mapa (a junção descarta rounds atrasados)
         return { position: g.position, status, winnerId: g.winner?.id ?? null, minutes: g.length ? Math.round(g.length / 60) : null, map: bg?.map?.name ?? null, rounds }
       }),
     rosters: ids.map((tid) => {

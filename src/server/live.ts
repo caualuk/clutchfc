@@ -2,7 +2,7 @@ import 'server-only'
 import type { FeedItem, LiveMap, Match } from '@/data/types'
 import { sameTeam } from './catalog'
 import { hasPandaScore, ps, type PSGame, type PSMatch } from './pandascore'
-import { matchBody } from './draft5'
+import { matchBody, mergeBody } from './draft5'
 
 /**
  * Estado real das partidas da rodada, cruzando duas fontes:
@@ -155,8 +155,7 @@ export async function refreshMatches(matches: Match[], teamName: (id: string) =>
       if (Math.floor(pb / 10) === Math.floor(pf / 10) && !sameSeries) {
         // mesmo ponto da partida, placares diferentes: vale a API direta, divergência registrada
         next = fromPs(m, hit, ['PandaScore'], 'DRAFT5 diverge da PandaScore no placar da série')
-      } else if (pb >= pf) next = fromPs(m, bodyHit, ['PandaScore', 'DRAFT5'])
-      else next = fromPs(m, hit, ['PandaScore'])
+      } else next = fromPs(m, { p: mergeBody(hit.p, body), swapped: bodyHit.swapped }, ['PandaScore', 'DRAFT5'])
     } else if (hit) next = fromPs(m, hit)
     else if (bodyHit) next = fromPs(m, bodyHit, ['DRAFT5'])
     const begin = Date.parse(next.beginAt ?? '')

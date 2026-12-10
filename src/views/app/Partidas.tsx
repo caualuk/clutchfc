@@ -7,6 +7,7 @@ import { BadgeCheck, Crown, CalendarClock, CircleDot, TriangleAlert, ExternalLin
 import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '../../data/types'
 import { useGame } from '../../store/GameProvider'
 import { LiveDot } from '../../components/ui'
+import { fetchJson } from '../../lib/fetchJson'
 import { dateTime, dayKey, dayLabel, hourOf, relativeTo } from '../../lib/when'
 import { EsportsMatchSheet } from '../../components/ui/EsportsMatchSheet'
 
@@ -148,6 +149,7 @@ function MatchCard({ m, inRound, onOpen }: { m: EsportsMatch; inRound: boolean; 
               )}
             </span>
           ))}
+          <span className="w-full text-center text-[10px] text-dim">rounds via DRAFT5 · atualizados a cada ~5 min</span>
         </div>
       )}
       {(
@@ -230,9 +232,11 @@ export default function Partidas() {
   const load = async () => {
     setLoading(true)
     try {
-      const d = (await fetch('/api/esports', { cache: 'no-store' }).then((r) => r.json())) as EsportsFeed
+      const d = await fetchJson<EsportsFeed>('/api/esports')
       setFeed(d)
       setTab((t) => (t === 'upcoming' && d.running.length ? 'running' : t))
+    } catch {
+      // sem conexão: mantém a lista que já está na tela; a próxima atualização tenta de novo
     } finally {
       setLoading(false)
     }
