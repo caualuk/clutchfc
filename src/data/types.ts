@@ -88,6 +88,8 @@ export interface WorldPublic {
   source: Catalog['source']
   catalogFetchedAt: number
   demoControls: boolean
+  /** rodada de teste (resultados simulados) */
+  test?: boolean
 }
 
 export interface TickPayload {

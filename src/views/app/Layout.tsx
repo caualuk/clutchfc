@@ -8,6 +8,7 @@ import clsx from 'clsx'
 import { AlertTriangle, CalendarDays, Database, LayoutGrid, LogOut, Radio, ShoppingCart, Swords, Timer, Trophy, Wifi, WifiOff, X } from 'lucide-react'
 import { fmt, useGame } from '../../store/GameProvider'
 import { LiveDot, Logo } from '../../components/ui'
+import { TestPanel } from '../../components/ui/TestPanel'
 
 const NAV = [
   { to: '/app', label: 'Início', icon: LayoutGrid, end: true },
@@ -147,6 +148,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {children}
         </motion.main>
       </AnimatePresence>
+
+      <TestPanel />
 
       {/* toast de erro vindo da API */}
       <AnimatePresence>

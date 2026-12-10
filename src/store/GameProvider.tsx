@@ -18,6 +18,8 @@ type Action =
   | { type: 'start' }
   | { type: 'finish' }
   | { type: 'next' }
+  | { type: 'test-open' }
+  | { type: 'test-sim' }
   | { type: 'logout' }
 
 export interface ClientState extends TeamState, Omit<WorldPublic, 'feed'> {
@@ -110,6 +112,8 @@ export function GameProvider({ initial, children }: { initial: { user: PublicUse
         case 'start':
         case 'finish':
         case 'next':
+        case 'test-open':
+        case 'test-sim':
           setWorld(await post<WorldPublic>('/api/round', { action: a.type }))
           break
         case 'logout':

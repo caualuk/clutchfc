@@ -5,10 +5,10 @@ export const runtime = 'nodejs'
 
 /** controles manuais da rodada (podem ser desligados com ALLOW_DEMO_CONTROLS=false) */
 export async function POST(req: Request) {
-  const b = await readBody<{ action: 'start' | 'finish' | 'next' }>(req)
+  const b = await readBody<{ action: 'start' | 'finish' | 'next' | 'test-open' | 'test-sim' }>(req)
   return withUser(async () => {
     const e = await engine()
-    if (b.action === 'start' || b.action === 'finish' || b.action === 'next') e.control(b.action)
+    if (b.action && ['start', 'finish', 'next', 'test-open', 'test-sim'].includes(b.action)) e.control(b.action)
     return e.publicWorld()
   })
 }

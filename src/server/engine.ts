@@ -1,8 +1,8 @@
 import 'server-only'
 import { EventEmitter } from 'node:events'
-import { catalogSource, FORMATIONS, PLAYERS, playerById, setCatalog, START_BUDGET, teamById } from '@/data/game'
+import { catalogSource, FORMATIONS, MAPS, PLAYERS, TEAMS, playerById, setCatalog, START_BUDGET, teamById } from '@/data/game'
 import { lineupScore, matchScouts, minToValorize, round2, scoutPoints } from '@/data/rules'
-import type { FeedItem, LeagueRow, Match, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
+import type { FeedItem, LeagueRow, LiveMap, Match, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
 import { buildCatalog, CATALOG_SCHEMA, loadStoredCatalog, storeCatalog, type CatalogWithPairs, type Pairing } from './catalog'
 import { db, kvGet, kvSet } from './db'
 import { diffFeed, refreshMatches } from './live'
@@ -15,6 +15,9 @@ const CLOSED_MS = 25_000
 const LIVE_POLL_MS = Math.max(30, Number(process.env.LIVE_POLL_SECONDS ?? 60)) * 1000
 /** sem partidas reais marcadas: tenta montar a rodada de novo a cada 10 min */
 const RETRY_MS = 10 * 60_000
+/** ritmo da simulação de teste: um passo a cada 1,2 s, até 4 rounds por passo */
+const TEST_TICK_MS = 1200
+const TEST_ROUNDS_PER_TICK = 4
 const DEMO_CONTROLS = process.env.ALLOW_DEMO_CONTROLS !== 'false'
 /** muda quando o formato do mundo salvo muda (força uma rodada nova) */
 const WORLD_VERSION = 2
@@ -32,6 +35,8 @@ interface World {
   tickNo: number
   catalogFetchedAt: number
   version?: number
+  /** rodada de teste: confrontos e resultados simulados (não vêm das fontes) */
+  test?: boolean
 }
 
 export class GameError extends Error {}
@@ -45,6 +50,13 @@ const teamStrength = (teamId: string) => {
 }
 /** chance estimada de vitória: só serve para as odds (e para a zebra) */
 const winProb = (a: string, b: string) => Math.min(0.78, Math.max(0.22, 0.5 + (teamStrength(a) - teamStrength(b)) * 1.6))
+/** MR12: 13 rounds vencem no regulamentar; na prorrogação (blocos de 6), vence quem fizer 4 no bloco */
+function mapEnded(a: number, b: number) {
+  const played = a + b
+  if (played <= 24) return Math.max(a, b) === 13
+  const block = Math.floor((played - 25) / 6)
+  return Math.max(a, b) - (12 + 3 * block) === 4
+}
 const emptyLineup = (formationId: string) => Object.fromEntries(FORMATIONS.find((f) => f.id === formationId)!.slots.map((s) => [s.key, null]))
 const teamName = (id: string) => teamById(id)?.name ?? id
 
@@ -206,6 +218,7 @@ class Engine {
       const now = Date.now()
       if (w.phase === 'aberto' && w.phaseEndsAt && now >= w.phaseEndsAt) this.start()
       else if (w.phase === 'aberto' && !w.matches.length && now >= this.nextRetryAt) await this.retryRound()
+      else if (w.phase === 'aovivo' && w.test && now >= this.nextPollAt) this.simulateTick()
       else if (w.phase === 'aovivo' && now >= this.nextPollAt) await this.poll()
       else if (w.phase === 'encerrado' && w.phaseEndsAt && now >= w.phaseEndsAt) await this.next()
     } catch (e) {
@@ -230,6 +243,7 @@ class Engine {
       source: catalogSource(),
       catalogFetchedAt: w.catalogFetchedAt,
       demoControls: DEMO_CONTROLS,
+      test: !!w.test,
     }
   }
 
@@ -241,6 +255,7 @@ class Engine {
   start() {
     if (this.world.phase !== 'aberto') return
     if (!this.world.matches.length) return
+    if (this.world.test) return this.testSimulate()
     Object.assign(this.world, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [] })
     this.nextPollAt = Date.now()
     this.persist()
@@ -353,10 +368,17 @@ class Engine {
       return
     }
     if (this.world !== w || w.phase !== 'aovivo') return
+    const fresh = diffFeed(prev, next, teamName, () => ++w.feedSeq)
+    this.applyMatches(next, fresh.reverse())
+  }
+
+  /** atualiza partidas, recalcula os pontos pelos scouts e avisa os clientes */
+  private applyMatches(next: Match[], fresh: FeedItem[]) {
+    const w = this.world
     w.matches = next
     w.tickNo++
 
-    // pontos 100% reais: cada jogador recebe os scouts do próprio time
+    // cada jogador recebe os scouts do próprio time
     const points: Record<string, number> = {}
     for (const m of next) {
       if (m.status === 'void') continue
@@ -371,12 +393,88 @@ class Engine {
       if (d) pulses[id] = d
     }
     w.points = points
-    const fresh = diffFeed(prev, next, teamName, () => ++w.feedSeq)
-    w.feed = [...fresh.reverse(), ...w.feed].slice(0, 60)
+    w.feed = [...fresh, ...w.feed].slice(0, 60)
     const payload: TickPayload = { tickNo: w.tickNo, matches: w.matches, points: w.points, pulses, feed: fresh }
     this.events.emit('tick', payload)
     this.persist()
     if (w.matches.every((m) => m.done)) this.finish()
+  }
+
+  // ---------------------------------------------------------------- modo de teste
+  /** abre uma rodada de teste: todos os times do catálogo se enfrentam e o mercado fica aberto até simular */
+  testOpen() {
+    const prev = this.world
+    const teams = [...TEAMS].sort((a, b) => a.rank - b.rank)
+    const pairs: Pairing[] = []
+    for (let i = 0; i + 1 < teams.length; i += 2) {
+      pairs.push({ a: teams[i].id, b: teams[i + 1].id, meta: { tournament: 'Rodada de teste', league: 'Simulação', bestOf: i < 8 ? 3 : 1 } })
+    }
+    const rodada = prev.phase === 'encerrado' ? prev.rodada + 1 : prev.rodada
+    this.world = { ...this.newWorld(rodada, { ...(loadStoredCatalog() as CatalogWithPairs), pairs }, prev), phaseEndsAt: null, test: true }
+    this.ensurePrices()
+    this.persist()
+    this.broadcastWorld()
+  }
+
+  /** começa a simular a rodada de teste (precisa estar com o mercado de teste aberto) */
+  testSimulate() {
+    const w = this.world
+    if (!w.test || w.phase !== 'aberto') throw new GameError('Abra o mercado de teste antes de simular.')
+    Object.assign(w, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [] })
+    w.matches = w.matches.map((m) => ({ ...m, status: 'live', beginAt: new Date().toISOString() }))
+    this.nextPollAt = Date.now() + 600
+    this.persist()
+    this.broadcastWorld()
+  }
+
+  /** um passo da simulação: alguns rounds em cada partida, com as regras do MR12 */
+  private simulateTick() {
+    const w = this.world
+    this.nextPollAt = Date.now() + TEST_TICK_MS
+    const feed: FeedItem[] = []
+    const say = (m: Match, text: string) => feed.push({ id: ++w.feedSeq, matchId: m.id, text: `[TESTE] ${text}` })
+    const next = w.matches.map((m0) => {
+      if (m0.done) return m0
+      const m: Match = { ...m0, maps: m0.maps.map((x) => ({ ...x, halves: x.halves.map((h) => [...h] as [number, number]) })) }
+      const pA = winProb(m.a, m.b)
+      for (let r = 0; r < TEST_ROUNDS_PER_TICK && !m.done; r++) {
+        let map = m.maps.find((x) => x.status === 'live')
+        if (!map) {
+          const used = new Set(m.maps.map((x) => x.name))
+          map = { name: pick(MAPS.filter((x) => !used.has(x))), a: 0, b: 0, halves: [[0, 0]], status: 'live' } as LiveMap
+          m.maps.push(map)
+        }
+        // um round: o favorito vence mais, mas com bastante variação
+        const aWins = Math.random() < 0.5 + (pA - 0.5) * 0.6
+        const played = map.a + map.b
+        // halves: 12 rounds cada no regulamentar, 3 em cada half da prorrogação
+        const halfIdx = played < 24 ? Math.floor(played / 12) : 2 + Math.floor((played - 24) / 3)
+        while (map.halves.length <= halfIdx) map.halves.push([0, 0])
+        map.halves[halfIdx][aWins ? 0 : 1]++
+        if (aWins) map.a++
+        else map.b++
+        const ended = mapEnded(map.a, map.b)
+        m.map = map.name
+        m.scoreA = map.a
+        m.scoreB = map.b
+        m.round = map.a + map.b
+        if (ended) {
+          map.status = 'finished'
+          map.winner = map.a > map.b ? 'a' : 'b'
+          if (map.winner === 'a') m.mapsA++
+          else m.mapsB++
+          const wn = teamName(map.winner === 'a' ? m.a : m.b)
+          say(m, `${wn} venceu a ${map.name} por ${Math.max(map.a, map.b)}–${Math.min(map.a, map.b)}`)
+          if (Math.max(m.mapsA, m.mapsB) > m.bestOf / 2) {
+            m.status = 'finished'
+            m.done = true
+            say(m, `${teamName(m.mapsA > m.mapsB ? m.a : m.b)} venceu a série ${Math.max(m.mapsA, m.mapsB)}–${Math.min(m.mapsA, m.mapsB)}`)
+          }
+        }
+      }
+      return m
+    })
+    this.applyMatches(next, feed.reverse())
   }
 
   // ---------------------------------------------------------------- ações do técnico
@@ -519,8 +617,10 @@ class Engine {
   }
 
   /** controles manuais: fechar o mercado já / encerrar a rodada com o que as fontes tiverem */
-  control(action: 'start' | 'finish' | 'next') {
+  control(action: 'start' | 'finish' | 'next' | 'test-open' | 'test-sim') {
     if (!DEMO_CONTROLS) throw new GameError('Controles de demonstração desativados.')
+    if (action === 'test-open') this.testOpen()
+    if (action === 'test-sim') this.testSimulate()
     if (action === 'start') this.start()
     if (action === 'finish') this.finish()
     if (action === 'next') {
