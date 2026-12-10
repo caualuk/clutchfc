@@ -185,3 +185,21 @@ export interface PlayerDetail {
   stats: { label: string; value: string }[] | null
   statsNote: string | null
 }
+
+/** detalhes de uma partida real do circuito (tela Partidas) */
+export interface EsportsMatchDetail {
+  matchId: number | string
+  games: { position: number; status: 'not_started' | 'running' | 'finished'; winnerId: number | string | null; minutes: number | null }[]
+  rosters: {
+    teamId: number | string
+    players: {
+      extId: number | string
+      /** id no catálogo do Clutch FC, quando o jogador está no mercado */
+      playerId: string | null
+      nick: string
+      name: string
+      photo: string | null
+      country: string | null
+    }[]
+  }[]
+}

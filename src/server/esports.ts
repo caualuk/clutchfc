@@ -1,6 +1,6 @@
 import 'server-only'
-import { PLAYERS, TEAMS } from '@/data/game'
-import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '@/data/types'
+import { PLAYERS, playerById, TEAMS } from '@/data/game'
+import type { EsportsFeed, EsportsMatch, EsportsMatchDetail, EsportsTeam, EsportsTournament } from '@/data/types'
 import { hasPandaScore, ps, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 
 const mapTeam = (t: PSTeam | undefined): EsportsTeam | null => (t ? { id: t.id, name: t.name, acronym: t.acronym, logo: t.image_url } : null)
@@ -174,5 +174,42 @@ export async function getPlayerStats(playerId: string): Promise<{ stats: { label
       stats: null,
       note: status === 401 || status === 403 ? 'Estatísticas detalhadas exigem o plano Historical da PandaScore.' : 'Estatísticas indisponíveis no momento.',
     }
+  }
+}
+
+interface PSGame {
+  position: number
+  status: 'not_started' | 'running' | 'finished'
+  length: number | null
+  winner: { id: number | null } | null
+}
+
+/** mapas e elencos de uma partida real; jogadores do mercado vêm ligados ao catálogo */
+export async function getMatchDetail(id: string): Promise<EsportsMatchDetail | null> {
+  // partida de demonstração: elencos do catálogo fictício
+  if (id.startsWith('demo-') || !hasPandaScore()) return null
+  const m = await ps<PSMatch>(`/matches/${encodeURIComponent(id)}`, {}, 45)
+  const ids = m.opponents.filter((o) => o.type === 'Team').map((o) => o.opponent.id)
+  const teams = ids.length ? await ps<PSTeam[]>('/csgo/teams', { 'filter[id]': ids.join(','), per_page: 10 }, 3600) : []
+  return {
+    matchId: m.id,
+    games: [...((m as unknown as { games?: PSGame[] }).games ?? [])]
+      .sort((a, b) => a.position - b.position)
+      .map((g) => ({ position: g.position, status: g.status, winnerId: g.winner?.id ?? null, minutes: g.length ? Math.round(g.length / 60) : null })),
+    rosters: ids.map((tid) => {
+      const t = teams.find((x) => x.id === tid)
+      const active = (t?.players ?? []).filter((p) => p.active !== false)
+      return {
+        teamId: tid,
+        players: active.map((p) => ({
+          extId: p.id,
+          playerId: playerById(`ps-p${p.id}`) ? `ps-p${p.id}` : null,
+          nick: p.name,
+          name: [p.first_name, p.last_name].filter(Boolean).join(' ') || p.name,
+          photo: p.image_url,
+          country: p.nationality,
+        })),
+      }
+    }),
   }
 }

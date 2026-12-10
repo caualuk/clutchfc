@@ -7,6 +7,7 @@ import { BadgeCheck, Crown, CalendarClock, CircleDot, TriangleAlert, ExternalLin
 import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '../../data/types'
 import { useGame } from '../../store/GameProvider'
 import { LiveDot } from '../../components/ui'
+import { EsportsMatchSheet } from '../../components/ui/EsportsMatchSheet'
 
 type Tab = 'running' | 'upcoming' | 'past' | 'tournaments'
 const TABS: { id: Tab; label: string; icon: typeof Swords }[] = [
@@ -63,7 +64,7 @@ function TeamSide({ team, won, lost, right }: { team: EsportsTeam | null; won: b
 
 const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 
-function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
+function MatchCard({ m, inRound, onOpen }: { m: EsportsMatch; inRound: boolean; onOpen: () => void }) {
   const running = m.status === 'running'
   const finished = m.status === 'finished'
   const winA = finished && m.winnerId != null && m.winnerId === m.teams[0]?.id
@@ -73,7 +74,12 @@ function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
       layout
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className={clsx('rounded-3xl border bg-panel p-4', running ? 'border-brand/40' : inRound ? 'border-up/30' : 'border-line')}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen())}
+      title="Ver mapas e jogadores"
+      className={clsx('cursor-pointer rounded-3xl border bg-panel p-4 transition hover:border-white/25 hover:bg-white/[0.03]', running ? 'border-brand/40' : inRound ? 'border-up/30' : 'border-line')}
     >
       <div className="mb-3 flex items-center justify-between gap-3 text-[11px] font-bold tracking-wider text-dim">
         <div className="flex min-w-0 items-center gap-2">
@@ -134,7 +140,7 @@ function MatchCard({ m, inRound }: { m: EsportsMatch; inRound: boolean }) {
         <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs text-dim">
           <span className="truncate">{m.tournament}</span>
           {m.stream && (
-            <a href={m.stream} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-1 font-semibold text-brand hover:underline">
+            <a href={m.stream} onClick={(e) => e.stopPropagation()} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-1 font-semibold text-brand hover:underline">
               <Tv className="size-3.5" /> Assistir <ExternalLink className="size-3" />
             </a>
           )}
@@ -191,6 +197,7 @@ export default function Partidas() {
   const [feed, setFeed] = useState<EsportsFeed | null>(null)
   const [tab, setTab] = useState<Tab>('upcoming')
   const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState<EsportsMatch | null>(null)
 
   const load = async () => {
     setLoading(true)
@@ -260,7 +267,7 @@ export default function Partidas() {
           <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="grid gap-3 md:grid-cols-2">
             {tab === 'tournaments'
               ? feed.tournaments.map((t) => <TournamentCard key={t.id} t={t} />)
-              : feed[tab].map((m) => <MatchCard key={m.id} m={m} inRound={typeof m.id === 'number' && inRound.has(m.id)} />)}
+              : feed[tab].map((m) => <MatchCard key={m.id} m={m} inRound={typeof m.id === 'number' && inRound.has(m.id)} onOpen={() => setOpen(m)} />)}
             {(tab === 'tournaments' ? feed.tournaments : feed[tab]).length === 0 && (
               <div className="col-span-full flex flex-col items-center gap-2 rounded-3xl border border-dashed border-line py-16 text-dim">
                 <Swords className="size-6" />
@@ -270,6 +277,7 @@ export default function Partidas() {
           </motion.div>
         </AnimatePresence>
       )}
+      <EsportsMatchSheet match={open} onClose={() => setOpen(null)} />
     </div>
   )
 }
