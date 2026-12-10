@@ -9,6 +9,7 @@ import type { EsportsMatch, EsportsMatchDetail, EsportsTeam } from '../../data/t
 import { fmt, useGame } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill } from './index'
 import { PlayerSheet } from './PlayerSheet'
+import { Scoreboard, ScoreboardUnavailable } from './Scoreboard'
 import { dateTime, relativeTo } from '../../lib/when'
 
 function Crest({ team, size = 48 }: { team: EsportsTeam | null; size?: number }) {
@@ -60,7 +61,7 @@ export function EsportsMatchSheet({ match, onClose }: { match: EsportsMatch | nu
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 280, damping: 32 }}
-              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col overflow-y-auto border-l border-line bg-ink-2"
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-5xl flex-col overflow-y-auto border-l border-line bg-ink-2"
               role="dialog"
               aria-label="Detalhes da partida"
             >
@@ -79,6 +80,7 @@ export function EsportsMatchSheet({ match, onClose }: { match: EsportsMatch | nu
                 ) : (
                   <>
                     <Games m={match} d={detail} />
+                    <LiveScoreboard match={match} onPlayer={setPlayer} />
                     <div className="grid gap-4 md:grid-cols-2">
                       {match.teams.map((t, i) => (
                         <Roster key={i} team={t} roster={detail.rosters.find((r) => r.teamId === t?.id)} onPlayer={setPlayer} />
@@ -97,6 +99,23 @@ export function EsportsMatchSheet({ match, onClose }: { match: EsportsMatch | nu
       </AnimatePresence>
       <PlayerSheet playerId={player} onClose={() => setPlayer(null)} />
     </>
+  )
+}
+
+/**
+ * Scoreboard sincronizado com o Ao vivo da plataforma: quando a partida faz parte da
+ * rodada, usa o mesmo estado (atualizado em tempo real pelo stream do servidor).
+ */
+function LiveScoreboard({ match, onPlayer }: { match: EsportsMatch; onPlayer: (id: string) => void }) {
+  const { state } = useGame()
+  const inRound = state.matches.find((x) => x.meta?.extId != null && x.meta.extId === match.id)
+  return (
+    <section>
+      <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-black tracking-widest text-dim uppercase">
+        Scoreboard {inRound?.status === 'live' && <LiveDot />}
+      </h3>
+      {inRound ? <Scoreboard m={inRound} test={!!state.test} onPlayer={onPlayer} /> : <ScoreboardUnavailable outOfRound />}
+    </section>
   )
 }
 
