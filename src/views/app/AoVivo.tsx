@@ -9,12 +9,14 @@ import { playerById, teamById } from '../../data/game'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Button, LiveDot, PlayerAvatar, TeamBadge } from '../../components/ui'
 import { PlayerRow } from '../../components/ui/PlayerRow'
+import { MatchSheet } from '../../components/ui/MatchSheet'
 import { CountUp } from '../../components/bits'
 
 export default function AoVivo() {
   const { state, dispatch, partial, formation, lineupIds } = useGame()
   const live = state.phase === 'aovivo'
   const [all, setAll] = useState(false)
+  const [open, setOpen] = useState<Match | null>(null)
   // partidas com jogadores do seu time primeiro
   const matches = useMemo(() => {
     const mine = new Set(lineupIds.map((id) => playerById(id)?.teamId).filter(Boolean))
@@ -63,7 +65,7 @@ export default function AoVivo() {
         <div className="space-y-6">
           <div className="grid gap-3 sm:grid-cols-2">
             {shown.map((m) => (
-              <MatchCard key={m.id} m={m} />
+              <MatchCard key={m.id} m={m} onOpen={() => setOpen(m)} />
             ))}
           </div>
           {matches.length > 8 && (
@@ -131,13 +133,14 @@ export default function AoVivo() {
           </div>
         </div>
       </div>
+      <MatchSheet match={open} onClose={() => setOpen(null)} />
     </div>
   )
 }
 
 const timeFmt = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-function MatchCard({ m }: { m: Match }) {
+function MatchCard({ m, onOpen }: { m: Match; onOpen: () => void }) {
   const A = teamById(m.a)
   const B = teamById(m.b)
   const live = m.status === 'live'
@@ -148,7 +151,14 @@ function MatchCard({ m }: { m: Match }) {
   // partida em andamento sem leitura nova há mais de 5 min: avisa que o dado pode estar atrasado
   const stale = live && !!m.syncedAt && Date.now() - m.syncedAt > 5 * 60_000
   return (
-    <div className={clsx('relative overflow-hidden rounded-3xl border bg-panel p-4', live ? 'border-brand/30' : 'border-line')}>
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen())}
+      title="Ver stats dos jogadores"
+      className={clsx('relative cursor-pointer overflow-hidden rounded-3xl border bg-panel p-4 transition hover:border-white/25 hover:bg-white/[0.03]', live ? 'border-brand/30' : 'border-line')}
+    >
       <div className="mb-3 flex items-center justify-between gap-3 text-[11px] font-bold tracking-widest text-dim">
         <span className="truncate uppercase">
           {[m.meta?.tournament, `MD${m.bestOf}`].filter(Boolean).join(' · ')}
