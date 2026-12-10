@@ -1,14 +1,17 @@
 import 'server-only'
 import type { FeedItem, LiveMap, Match } from '@/data/types'
 import { sameTeam } from './catalog'
-import { hasPandaScore, ps, type PSMatch } from './pandascore'
+import { hasPandaScore, ps, type PSGame, type PSMatch } from './pandascore'
+import { matchBody } from './draft5'
 
 /**
- * Estado real das partidas da rodada, via PandaScore (API com token).
- * O plano gratuito traz status da série, placar de mapas e o vencedor de cada mapa
- * logo após o fim do mapa. Placar de rounds e estatísticas por jogador exigem
- * planos pagos (Historical/Live) — ver docs/SOURCES.md. Nada é estimado: o que a
- * fonte não informa fica sem valor.
+ * Estado real das partidas da rodada, cruzando duas fontes:
+ *  - PandaScore (API grátis, direto): status da série, placar de mapas e vencedor de cada mapa;
+ *  - DRAFT5 (coleta autorizada): o corpo da mesma partida nos planos pagos da PandaScore,
+ *    com placar de rounds de cada mapa e o round a round (dá os halves exatos).
+ * A leitura mais avançada vence; se as duas estão no mesmo ponto e discordam do placar,
+ * vale a API direta e a divergência fica registrada. Nada é estimado: o que nenhuma fonte
+ * informa fica sem valor.
  */
 
 /** sem nenhuma informação depois disso, a partida é anulada (adiada/cancelada) */
@@ -36,7 +39,16 @@ function psFor(m: Match, names: [string, string], list: PSMatch[]): { p: PSMatch
   return null
 }
 
-function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }): Match {
+/** half de um round: 12 + 12 no regulamentar, depois halves de 3 na prorrogação (MR3) */
+const halfOf = (round: number) => (round <= 24 ? Math.floor((round - 1) / 12) : 2 + Math.floor((round - 25) / 3))
+
+/** quanto a partida já andou numa leitura (para escolher a fonte mais atual) */
+const progress = (p: PSMatch) =>
+  (p.status === 'finished' ? 1000 : p.status === 'running' ? 100 : 0) +
+  p.results.reduce((s, r) => s + r.score, 0) * 10 +
+  (p.games ?? []).reduce((s, g) => s + (g.rounds_score ?? []).reduce((x, r) => x + r.score, 0), 0) / 100
+
+function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }, sources: string[] = ['PandaScore'], conflict: string | null = null): Match {
   const opp = p.opponents.map((o) => o.opponent.id)
   const sideOf = (teamId: number | null | undefined): 'a' | 'b' | undefined => {
     if (teamId == null) return undefined
@@ -45,12 +57,27 @@ function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }): Mat
     return (i === 0) !== swapped ? 'a' : 'b'
   }
   const games = [...(p.games ?? [])].sort((x, y) => x.position - y.position)
-  const maps: LiveMap[] = games.map((g) => {
+  const maps: LiveMap[] = games.map((g: PSGame) => {
     const finished = g.finished || g.status === 'finished'
     // série encerrada: mapa que não chegou a ser jogado não existe para a pontuação
     const status: LiveMap['status'] = finished ? 'finished' : g.status === 'running' ? 'live' : p.status === 'finished' || p.status === 'canceled' ? 'skipped' : 'upcoming'
-    // a PandaScore gratuita não informa rounds: placar de rounds fica pendente (partial)
-    return { name: g.map?.name || `Mapa ${g.position}`, a: 0, b: 0, halves: [], status, winner: finished ? sideOf(g.winner?.id) : undefined, partial: true }
+    const base = { name: g.map?.name || `Mapa ${g.position}`, status, winner: finished ? sideOf(g.winner?.id) : undefined }
+    // placar de rounds (DRAFT5): por time, convertido para os lados a/b da rodada
+    const rs = g.rounds_score ?? []
+    if (!rs.length) return { ...base, a: 0, b: 0, halves: [], partial: true }
+    const a = rs.filter((r) => sideOf(r.team_id) === 'a').reduce((x, r) => x + r.score, 0)
+    const b = rs.filter((r) => sideOf(r.team_id) === 'b').reduce((x, r) => x + r.score, 0)
+    // halves exatos a partir do round a round; sem ele, o placar vale mas os halves ficam pendentes
+    const rounds = g.rounds ?? []
+    const halves: [number, number][] = []
+    for (const r of rounds) {
+      const h = halfOf(r.round)
+      while (halves.length <= h) halves.push([0, 0])
+      const side = sideOf(r.winner_team)
+      if (side) halves[h][side === 'a' ? 0 : 1]++
+    }
+    const complete = rounds.length === a + b
+    return { ...base, a, b, halves: complete ? halves : [], partial: !complete }
   })
   const score = (side: 'a' | 'b') => p.results.find((r) => sideOf(r.team_id) === side)?.score ?? 0
   const status: Match['status'] =
@@ -69,14 +96,14 @@ function fromPs(m: Match, { p, swapped }: { p: PSMatch; swapped: boolean }): Mat
     mapsA: score('a'),
     mapsB: score('b'),
     map: current?.name ?? m.map,
-    scoreA: 0,
-    scoreB: 0,
-    round: 0,
+    scoreA: current?.a ?? 0,
+    scoreB: current?.b ?? 0,
+    round: current ? current.a + current.b : 0,
     done: status === 'finished' || status === 'void',
     url: null,
     syncedAt: Date.now(),
-    sources: ['PandaScore'],
-    conflict: null,
+    sources,
+    conflict,
   }
 }
 
@@ -101,10 +128,37 @@ export async function refreshMatches(matches: Match[], teamName: (id: string) =>
   } catch (e) {
     console.warn('[live] PandaScore indisponível nesta leitura — placar mantido do último dado:', (e as Error).message)
   }
+  // corpo da partida via DRAFT5 (rounds) para as que já começaram ou estão perto de começar
+  const bodies = new Map<number, PSMatch>()
+  await Promise.all(
+    pending.map(async (m) => {
+      const id = m.meta?.extId
+      const begin = Date.parse(m.beginAt ?? '')
+      if (typeof id !== 'number' || (begin && begin - Date.now() > 15 * 60_000)) return
+      const got = await matchBody(id).catch(() => null)
+      if (got?.body) bodies.set(id, got.body)
+    }),
+  )
   return matches.map((m) => {
     if (m.done) return m
-    const hit = psFor(m, [teamName(m.a), teamName(m.b)], list)
-    let next = hit ? fromPs(m, hit) : m
+    const names: [string, string] = [teamName(m.a), teamName(m.b)]
+    const hit = psFor(m, names, list)
+    const body = typeof m.meta?.extId === 'number' ? bodies.get(m.meta.extId) : undefined
+    // lados recalculados para o corpo do DRAFT5 (a ordem dos times pode ser outra)
+    const bodyHit = body ? psFor(m, names, [body]) : null
+    let next = m
+    if (hit && bodyHit) {
+      const body = bodyHit.p
+      const pf = progress(hit.p)
+      const pb = progress(body)
+      const sameSeries = JSON.stringify([...hit.p.results].sort((x, y) => x.team_id - y.team_id)) === JSON.stringify([...body.results].sort((x, y) => x.team_id - y.team_id))
+      if (Math.floor(pb / 10) === Math.floor(pf / 10) && !sameSeries) {
+        // mesmo ponto da partida, placares diferentes: vale a API direta, divergência registrada
+        next = fromPs(m, hit, ['PandaScore'], 'DRAFT5 diverge da PandaScore no placar da série')
+      } else if (pb >= pf) next = fromPs(m, bodyHit, ['PandaScore', 'DRAFT5'])
+      else next = fromPs(m, hit, ['PandaScore'])
+    } else if (hit) next = fromPs(m, hit)
+    else if (bodyHit) next = fromPs(m, bodyHit, ['DRAFT5'])
     const begin = Date.parse(next.beginAt ?? '')
     // anula só se a fonte nunca informou nada sobre a partida (sem leitura nenhuma)
     if (!next.done && !next.syncedAt && begin && Date.now() - begin > VOID_AFTER_MS) {

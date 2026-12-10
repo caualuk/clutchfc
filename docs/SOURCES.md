@@ -99,10 +99,17 @@ Regra geral do projeto: só coletamos onde o acesso automatizado é permitido. N
 
 **Consequência:** sem fontes pagas, a plataforma terá estatísticas individuais completas para o circuito da FACEIT, e ranking, partidas e resultados para todo o resto. Os campos sem fonte ficam `NULL` com o motivo registrado. Não serão estimados nem inventados.
 
-## DRAFT5: stats reais por jogador (em uso)
+## DRAFT5: rounds e stats reais por jogador (em uso)
 
 - **Autorização:** o dono do projeto recebeu do DRAFT5, por e-mail, liberação para a coleta (2026-12-10). Sem essa liberação os termos de uso (Gamers Club) proibiriam reproduzir o conteúdo. Se ela for revogada, desligue com `DRAFT5_SCRAPER=off`.
-- **O que se lê:** páginas públicas `https://draft5.gg/partida/{id}`. Elas embutem, no payload do Next.js, os jogos da partida no formato da PandaScore: mapa, placar por time e, por jogador, kills, assists, deaths, headshots, ADR, KAST, rating, first kills (diferença) e flash assists.
-- **Cruzamento:** as listagens `/` e `/resultados` trazem, por partida, o `matchId` do DRAFT5 e o `pandaScoreId`. Os ids de jogador e de time também são os da PandaScore, então o cruzamento com o catálogo é exato, sem comparar nomes.
-- **Coleta educada:** uma requisição por vez, com pelo menos 2,5 s entre elas, e User-Agent identificado. Partida encerrada é buscada uma única vez e fica guardada no banco (`real_stats`). Partida em andamento é lida no máximo a cada 90 s, e só quando alguém abre o scoreboard dela.
-- **Código:** `src/server/draft5.ts`, rota `GET /api/esports/match/{idPandaScore}/stats`, componente `RealScoreboard`.
+- **De onde vem:** a API pública que o próprio site usa (`api.draft5.gg`):
+  - `GET /matches?amount=60&page=1&finished=0|1`: partidas ao vivo/próximas e encerradas, com o `pandaScoreId` de cada uma (índice PandaScore → DRAFT5).
+  - `GET /matches/{id}`: inclui `pandaScoreMatchBody`, o corpo da partida nos **planos pagos da PandaScore** que o DRAFT5 assina. Traz, por mapa, `rounds_score`, o round a round (`rounds`, com vencedor e lado CT/TR) e as stats de cada jogador (kills, assists, deaths, headshots, ADR, KAST, rating, first kills, flash assists).
+- **O que usamos e o que não usamos:** usamos só o corpo estruturado da PandaScore. Os campos digitados pela redação do DRAFT5 (placar da série e placar por mapa) **não** são usados, porque podem errar. Exemplo encontrado na comparação: magic x INFINITE aparece 2-1 no DRAFT5, mas os mapas (13-8, 13-9) e a PandaScore dizem 2-0.
+- **Cruzamento:** ids de partida, jogador e time são os da PandaScore, então o cruzamento é exato, sem comparar nomes. Os lados (time A/B) são recalculados para cada fonte, porque a ordem dos times pode mudar.
+- **Conferência entre fontes:** a cada leitura comparamos a série da API grátis da PandaScore com a do corpo vindo do DRAFT5. Vale a leitura mais avançada. Se as duas estão no mesmo ponto e discordam, vale a API direta e a divergência fica registrada (`conflict`). Na tela Partidas, os rounds só aparecem quando a série bate (selo "conferido").
+- **Frequência:** o DRAFT5 sincroniza o corpo da PandaScore a cada ~5 min (medido: `pandaScoreSyncDate` 20:15:02 → 20:20:02). Lemos cada partida em andamento no máximo a cada 45 s. Partida encerrada é lida uma única vez e guardada no banco (`real_stats`).
+- **Comparação feita em 2026-12-10:** 54 partidas encerradas com id nas duas fontes. A série bateu em 53; a única diferença real foi o placar digitado à mão do DRAFT5 (magic x INFINITE), e o corpo estruturado bateu com a PandaScore.
+- **Cobertura:** campeonatos principais (Majors, ESL Challenger, CCT). Torneios menores (ex.: Asia Cup) não são cobertos: nesses o scoreboard mostra o aviso de partida não coberta.
+- **Coleta educada:** uma requisição por vez, com pelo menos 1,5 s entre elas, e User-Agent identificado.
+- **Código:** `src/server/draft5.ts`, `src/server/live.ts` (rodada), `src/server/esports.ts` (tela Partidas), rota `GET /api/esports/match/{idPandaScore}/stats`, componente `RealScoreboard`.

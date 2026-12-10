@@ -173,21 +173,28 @@ function Header({ m, onClose }: { m: EsportsMatch; onClose: () => void }) {
 }
 
 function Games({ m, d }: { m: EsportsMatch; d: EsportsMatchDetail }) {
-  const games = d.games.length ? d.games : Array.from({ length: m.bestOf }, (_, i) => ({ position: i + 1, status: 'not_started' as const, winnerId: null, minutes: null }))
+  const games = d.games.length ? d.games : Array.from({ length: m.bestOf }, (_, i) => ({ position: i + 1, status: 'not_started' as const, winnerId: null, minutes: null, map: null, rounds: null }))
   const name = (id: number | string | null) => m.teams.find((t) => t?.id === id)?.name ?? '—'
   return (
     <div className="grid gap-1.5">
       {games.map((g) => (
         <div key={g.position} className={clsx('flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm', g.status === 'running' ? 'bg-brand/10' : 'bg-panel')}>
-          <span className="flex items-center gap-1.5 font-semibold">
-            {g.status === 'running' && <LiveDot />} Mapa {g.position}
+          <span className="flex min-w-24 items-center gap-1.5 font-semibold">
+            {g.status === 'running' && <LiveDot />} {g.map ?? `Mapa ${g.position}`}
           </span>
+          {g.rounds && (
+            <span className="font-mono text-sm font-black tabular">
+              <span className={clsx(g.status === 'finished' && g.winnerId === m.teams[0]?.id && 'text-up')}>{g.rounds[String(m.teams[0]?.id)] ?? 0}</span>
+              <span className="mx-1 text-dim">:</span>
+              <span className={clsx(g.status === 'finished' && g.winnerId === m.teams[1]?.id && 'text-up')}>{g.rounds[String(m.teams[1]?.id)] ?? 0}</span>
+            </span>
+          )}
           {g.status === 'finished' ? (
-            <span className="flex items-center gap-1.5 truncate font-bold text-up">
+            <span className="flex flex-1 items-center justify-end gap-1.5 truncate font-bold text-up">
               <Crown className="size-3.5" /> {name(g.winnerId)}
             </span>
           ) : (
-            <span className="text-xs text-dim">{g.status === 'running' ? 'em andamento' : 'a jogar'}</span>
+            <span className="flex-1 text-right text-xs text-dim">{g.status === 'running' ? 'em andamento' : 'a jogar'}</span>
           )}
           <span className="flex w-16 shrink-0 items-center justify-end gap-1 font-mono text-xs text-dim">
             {g.minutes ? (

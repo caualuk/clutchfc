@@ -170,6 +170,8 @@ export interface EsportsMatch {
   source?: 'pandascore' | 'demo'
   /** placar conferido nas duas fontes: true confere, false diverge, ausente = sem par para comparar */
   verified?: boolean
+  /** placar de rounds de cada mapa (DRAFT5); a = teams[0], b = teams[1] */
+  maps?: { name: string; a: number; b: number; status: 'not_started' | 'running' | 'finished' }[]
 }
 
 export interface EsportsTournament {
@@ -195,6 +197,8 @@ export interface EsportsFeed {
   upcoming: EsportsMatch[]
   past: EsportsMatch[]
   tournaments: EsportsTournament[]
+  /** a fonte falhou nesta leitura: são os últimos dados reais conhecidos (ou nenhum) */
+  stale?: boolean
 }
 
 export interface PlayerDetail {
@@ -207,7 +211,15 @@ export interface PlayerDetail {
 /** detalhes de uma partida real do circuito (tela Partidas) */
 export interface EsportsMatchDetail {
   matchId: number | string
-  games: { position: number; status: 'not_started' | 'running' | 'finished'; winnerId: number | string | null; minutes: number | null }[]
+  games: {
+    position: number
+    status: 'not_started' | 'running' | 'finished'
+    winnerId: number | string | null
+    minutes: number | null
+    /** nome do mapa e rounds por time (id da PandaScore), quando o DRAFT5 informa */
+    map?: string | null
+    rounds?: Record<string, number> | null
+  }[]
   rosters: {
     teamId: number | string
     players: {

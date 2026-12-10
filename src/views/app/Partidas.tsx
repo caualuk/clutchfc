@@ -128,6 +128,28 @@ function MatchCard({ m, inRound, onOpen }: { m: EsportsMatch; inRound: boolean; 
         </div>
         <TeamSide team={m.teams[1]} won={winB} lost={finished && winA} right />
       </div>
+      {/* placar de rounds de cada mapa (DRAFT5, conferido com a PandaScore) */}
+      {running && !!m.maps?.length && (
+        <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+          {m.maps.map((x, i) => (
+            <span
+              key={i}
+              className={clsx(
+                'flex items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px]',
+                x.status === 'running' ? 'bg-brand/15 text-white' : x.status === 'finished' ? 'bg-white/5 text-muted' : 'bg-white/[0.03] text-dim',
+              )}
+            >
+              {x.status === 'running' && <LiveDot />}
+              <span className="font-sans font-bold">{x.name}</span>
+              {x.status === 'not_started' ? 'a jogar' : (
+                <span className="font-black tabular">
+                  <span className={clsx(x.status === 'finished' && x.a > x.b && 'text-up')}>{x.a}</span>:<span className={clsx(x.status === 'finished' && x.b > x.a && 'text-up')}>{x.b}</span>
+                </span>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
       {(
         <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs text-dim">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -218,7 +240,8 @@ export default function Partidas() {
 
   useEffect(() => {
     void load()
-    const t = setInterval(load, 60_000)
+    // ao vivo: placar de rounds atualizado a cada 30 s
+    const t = setInterval(load, 30_000)
     return () => clearInterval(t)
   }, [])
 
@@ -237,6 +260,14 @@ export default function Partidas() {
         </button>
       </div>
 
+      {feed?.stale && (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4 text-sm text-muted">
+          <Info className="mt-0.5 size-4 shrink-0 text-amber-300" />
+          <span>
+            A PandaScore não respondeu agora. {feed.running.length + feed.upcoming.length + feed.past.length ? `Mostrando a última leitura real (${new Date(feed.fetchedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}).` : 'Tentando de novo em instantes.'}
+          </span>
+        </div>
+      )}
       {feed?.source === 'demo' && (
         <div className="mb-5 flex items-start gap-3 rounded-2xl border border-line bg-panel p-4 text-sm text-muted">
           <Info className="mt-0.5 size-4 shrink-0 text-brand" />

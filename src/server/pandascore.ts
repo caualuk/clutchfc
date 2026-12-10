@@ -39,11 +39,18 @@ export async function ps<T>(path: string, params: Record<string, string | number
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < ttl * 1000) return hit.data as T
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(10_000),
-    cache: 'no-store',
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+      cache: 'no-store',
+    })
+  } catch (e) {
+    // timeout/rede: devolve o último valor conhecido, se houver
+    if (hit) return hit.data as T
+    throw e
+  }
   if (!res.ok) {
     // em caso de erro devolve o último valor conhecido, se houver
     if (hit) return hit.data as T
@@ -91,6 +98,7 @@ export interface PSMatch {
   streams_list?: { raw_url: string; main: boolean; language: string }[]
   /** mapas da série (posição, status e vencedor) */
   games?: PSGame[]
+  modified_at?: string
 }
 export interface PSGame {
   id: number
@@ -101,6 +109,26 @@ export interface PSGame {
   winner: { id: number | null; type?: string } | null
   /** nome do mapa (nem todo plano traz) */
   map?: { name?: string | null } | null
+  // ---- só nos planos Historical/Live (chegam via DRAFT5) ----
+  /** rounds vencidos por time */
+  rounds_score?: { team_id: number; score: number }[]
+  /** round a round: quem venceu e quem era CT */
+  rounds?: { round: number; ct: number; terrorists: number; winner_team: number; winner_side: string; outcome: string }[]
+  teams?: { id: number; name: string; acronym: string | null; image_url: string | null }[]
+  players?: PSGameStat[]
+}
+export interface PSGameStat {
+  kills: number
+  assists: number
+  deaths: number
+  headshots: number
+  adr: number
+  kast: number
+  rating: number
+  first_kills_diff: number
+  flash_assists: number
+  player: { id: number; name: string; image_url?: string | null }
+  team: { id: number }
 }
 export interface PSTournament {
   id: number

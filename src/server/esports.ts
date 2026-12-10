@@ -1,9 +1,43 @@
 import 'server-only'
 import { PLAYERS, playerById, TEAMS } from '@/data/game'
 import type { EsportsFeed, EsportsMatch, EsportsMatchDetail, EsportsTeam, EsportsTournament } from '@/data/types'
+import { kvGet, kvSet } from './db'
+import { matchBody } from './draft5'
 import { hasPandaScore, ps, recentRange, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 
 const mapTeam = (t: PSTeam | undefined): EsportsTeam | null => (t ? { id: t.id, name: t.name, acronym: t.acronym, logo: t.image_url } : null)
+
+/** placar de rounds de cada mapa, na ordem dos times da partida */
+function mapsOf(m: PSMatch, body: PSMatch): EsportsMatch['maps'] {
+  const [a, b] = [m.opponents[0]?.opponent.id, m.opponents[1]?.opponent.id]
+  return [...(body.games ?? [])]
+    .sort((x, y) => x.position - y.position)
+    .map((g) => {
+      const r = (id?: number) => g.rounds_score?.find((x) => x.team_id === id)?.score ?? 0
+      const status = g.status === 'finished' || g.finished ? 'finished' : g.status === 'running' ? 'running' : 'not_started'
+      return { name: g.map?.name ?? `Mapa ${g.position}`, a: r(a), b: r(b), status } as const
+    })
+}
+
+/** mesma série nas duas leituras? (comparação por time, independe da ordem) */
+const sameSeries = (x: PSMatch, y: PSMatch) => x.results.every((r) => y.results.find((s) => s.team_id === r.team_id)?.score === r.score)
+
+/**
+ * Partidas em andamento com o placar de rounds do DRAFT5, conferido com a PandaScore.
+ * verified=true quando as duas fontes batem no placar da série.
+ */
+async function withRounds(list: PSMatch[]): Promise<EsportsMatch[]> {
+  return Promise.all(
+    list.map(async (m) => {
+      const base = mapMatch(m)
+      const got = await matchBody(m.id).catch(() => null)
+      if (!got?.body) return base
+      const same = sameSeries(m, got.body)
+      // série diferente: a DRAFT5 pode estar um pouco atrás; mostra os rounds só se a série bate
+      return same ? { ...base, maps: mapsOf(m, got.body), verified: true } : { ...base, verified: false }
+    }),
+  )
+}
 
 function mapMatch(m: PSMatch): EsportsMatch {
   const [a, b] = [m.opponents[0]?.opponent, m.opponents[1]?.opponent]
@@ -135,10 +169,10 @@ export async function getEsports(): Promise<EsportsFeed> {
     const tournaments = [...tRunning.filter(isCS).map((t) => mapTournament(t, 'running')), ...tUpcoming.filter(isCS).map((t) => mapTournament(t, 'upcoming'))].sort(
       (a, b) => (b.prizeUsd ?? -1) - (a.prizeUsd ?? -1),
     )
-    return {
+    const feed: EsportsFeed = {
       source: 'pandascore',
       fetchedAt: Date.now(),
-      running: running.filter(onlyTeams).map(mapMatch),
+      running: await withRounds(running.filter(onlyTeams)),
       upcoming: upcoming.filter((m) => onlyTeams(m) && !stale(m)).map(mapMatch),
       past: past
         .filter((m) => onlyTeams(m) && played(m))
@@ -146,9 +180,16 @@ export async function getEsports(): Promise<EsportsFeed> {
         .sort((a, b) => Date.parse(b.beginAt ?? '') - Date.parse(a.beginAt ?? '')),
       tournaments,
     }
+    kvSet('esports:last', feed)
+    return feed
   } catch (e) {
+    // nunca mostrar o calendário de demonstração no lugar dos dados reais:
+    // usa a última leitura real guardada; sem nenhuma, devolve vazio marcado como indisponível
     console.warn('[esports] falha na PandaScore:', (e as Error).message)
-    return demoFeed()
+    const last = kvGet<EsportsFeed>('esports:last')
+    return last
+      ? { ...last, stale: true }
+      : { source: 'pandascore', fetchedAt: Date.now(), running: [], upcoming: [], past: [], tournaments: [], stale: true }
   }
 }
 
@@ -203,11 +244,20 @@ export async function getMatchDetail(id: string): Promise<EsportsMatchDetail | n
   const m = await ps<PSMatch>(`/matches/${encodeURIComponent(id)}`, {}, 45)
   const ids = m.opponents.filter((o) => o.type === 'Team').map((o) => o.opponent.id)
   const teams = ids.length ? await ps<PSTeam[]>('/csgo/teams', { 'filter[id]': ids.join(','), per_page: 10 }, 3600) : []
+  // rounds e nome de cada mapa (DRAFT5), só quando a série bate com a PandaScore
+  const got = m.status === 'not_started' ? null : await matchBody(m.id).catch(() => null)
+  const body = got?.body && sameSeries(m, got.body) ? got.body : null
   return {
     matchId: m.id,
     games: [...((m as unknown as { games?: PSGame[] }).games ?? [])]
       .sort((a, b) => a.position - b.position)
-      .map((g) => ({ position: g.position, status: g.status, winnerId: g.winner?.id ?? null, minutes: g.length ? Math.round(g.length / 60) : null })),
+      .map((g) => {
+        const bg = body?.games?.find((x) => x.position === g.position)
+        const rounds = bg?.rounds_score?.length ? Object.fromEntries(bg.rounds_score.map((r) => [String(r.team_id), r.score])) : null
+        // a leitura do DRAFT5 pode estar à frente (mapa já começou)
+        const status = g.status === 'not_started' && bg?.status === 'running' ? 'running' : g.status
+        return { position: g.position, status, winnerId: g.winner?.id ?? null, minutes: g.length ? Math.round(g.length / 60) : null, map: bg?.map?.name ?? null, rounds }
+      }),
     rosters: ids.map((tid) => {
       const t = teams.find((x) => x.id === tid)
       const active = (t?.players ?? []).filter((p) => p.active !== false)
