@@ -1,6 +1,7 @@
 'use client'
 
 import { lazy, Suspense, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { motion } from 'motion/react'
 import clsx from 'clsx'
 import { Bot, Crown, Medal } from 'lucide-react'
@@ -68,8 +69,9 @@ export default function Ligas() {
             layout
             key={r.id}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className={clsx('flex items-center gap-4 border-b border-line px-4 py-3.5 last:border-0', r.me && 'bg-brand/8')}
+            className={clsx('border-b border-line last:border-0', r.me && 'bg-brand/8')}
           >
+            <Link href={`/app/perfil/${r.id}`} className="flex items-center gap-4 px-4 py-3.5 transition hover:bg-white/3">
             <span className={clsx('w-7 text-center font-display font-black', i < 3 ? 'text-brand' : 'text-dim')}>
               {i === 0 ? <Crown className="mx-auto size-5" /> : i < 3 ? <Medal className="mx-auto size-5" /> : i + 1}
             </span>
@@ -85,6 +87,7 @@ export default function Ligas() {
             </div>
             {showPartial && <span className="tabular hidden font-mono text-sm text-up sm:block">+{fmt(r.partial)}</span>}
             <span className="tabular w-20 text-right font-display font-extrabold">{fmt(r.total + r.partial)}</span>
+            </Link>
           </motion.div>
         ))}
       </div>

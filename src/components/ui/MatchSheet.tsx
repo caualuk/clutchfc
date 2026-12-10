@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { CalendarClock, Crown, Info, Star, X } from 'lucide-react'
 import { CAPTAIN_MULT, PLAYERS, SCOUTS, teamById, type Role, type Scout } from '../../data/game'
-import { matchScouts, scoutPoints } from '../../data/rules'
+import { matchScouts, priceDelta, scoutPoints } from '../../data/rules'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill, TeamBadge } from './index'
 import { PlayerSheet } from './PlayerSheet'
@@ -223,11 +223,12 @@ function TeamColumn({
                 <div className={clsx('font-mono text-sm font-bold tabular', pts === undefined ? 'text-dim' : pts > 0 ? 'text-up' : pts < 0 ? 'text-down' : 'text-white/60')}>
                   {pts === undefined ? '—' : fmt(pts)}
                 </div>
-                {mine && pts !== undefined ? (
-                  <div className="text-[10px] text-brand">{cap ? `capitão ${fmt(pts * CAPTAIN_MULT)}` : 'seu time'}</div>
-                ) : (
-                  <Delta value={variation[p.id]} money className="text-[10px]" />
-                )}
+                {mine && pts !== undefined && <div className="text-[10px] text-brand">{cap ? `capitão ${fmt(pts * CAPTAIN_MULT)}` : 'seu time'}</div>}
+                {/* valorização: prevista durante a partida, aplicada quando ela termina */}
+                <div className="flex items-center justify-end gap-1 text-[10px]" title={m.done ? 'Valorização aplicada' : 'Valorização prevista pelo desempenho até agora'}>
+                  {!m.done && pts !== undefined && <span className="text-dim">prev.</span>}
+                  <Delta value={m.done ? variation[p.id] : pts !== undefined ? priceDelta(p, pts) : undefined} money className="text-[10px]" />
+                </div>
               </div>
             </button>
           )

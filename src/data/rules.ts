@@ -12,6 +12,11 @@ export function minToValorize(p: Player) {
   return round2(p.avg * 0.85)
 }
 
+/** variação de preço pelo desempenho na partida (limitada a -2,50 / +3,00) */
+export function priceDelta(p: Player, pts: number) {
+  return round2(Math.max(-2.5, Math.min(3, (pts - minToValorize(p)) * 0.14)))
+}
+
 export const fmt = (n: number, d = 2) => n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d })
 export const signed = (n: number) => `${n > 0 ? '+' : ''}${fmt(n)}`
 

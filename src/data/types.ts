@@ -221,3 +221,50 @@ export interface EsportsMatchDetail {
     }[]
   }[]
 }
+
+// ---------- social: amigos, comunidades, perfil ----------
+export type Relation = 'me' | 'friend' | 'incoming' | 'outgoing' | 'none'
+
+export interface SocialUser {
+  userId: number
+  name: string
+  club: string
+  total: number
+  /** parcial da rodada ao vivo */
+  partial: number
+  /** pontos da última rodada encerrada */
+  lastPts: number | null
+  bot: boolean
+}
+
+export interface FriendsPayload {
+  friends: SocialUser[]
+  incoming: SocialUser[]
+  outgoing: SocialUser[]
+}
+
+export interface Community {
+  id: number
+  name: string
+  code: string
+  ownerId: number
+  createdAt: number
+  members: SocialUser[]
+}
+
+export interface Profile extends SocialUser {
+  since: number
+  relation: Relation
+  position: number | null
+  friendCount: number
+  history: { rodada: number; pts: number }[]
+  best: number | null
+  avg: number | null
+  /** null enquanto o mercado está aberto (escalação dos outros fica oculta) */
+  lineup: {
+    formationId: string
+    formationName: string
+    captainId: string | null
+    slots: { key: string; role: string; playerId: string | null }[]
+  } | null
+}

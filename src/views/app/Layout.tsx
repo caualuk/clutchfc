@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { AlertTriangle, CalendarDays, Database, LayoutGrid, LogOut, Radio, ShoppingCart, Swords, Timer, Trophy, Wifi, WifiOff, X } from 'lucide-react'
+import { AlertTriangle, CalendarDays, Database, LayoutGrid, LogOut, Radio, ShoppingCart, Swords, Timer, Trophy, Users, Wifi, WifiOff, X } from 'lucide-react'
 import { fmt, useGame } from '../../store/GameProvider'
 import { LiveDot, Logo } from '../../components/ui'
 import { TestPanel } from '../../components/ui/TestPanel'
@@ -17,6 +17,7 @@ const NAV = [
   { to: '/app/ao-vivo', label: 'Ao vivo', icon: Radio },
   { to: '/app/partidas', label: 'Partidas', icon: CalendarDays },
   { to: '/app/ligas', label: 'Ligas', icon: Trophy },
+  { to: '/app/amigos', label: 'Amigos', icon: Users },
 ]
 
 export const PHASE_LABEL = { aberto: 'ABERTO', aovivo: 'AO VIVO', encerrado: 'ENCERRADO' } as const
@@ -43,7 +44,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { state, dispatch, partial, patrimonio, error, clearError } = useGame()
   const pathname = usePathname()
   const countdown = useCountdown(state.phaseEndsAt)
-  const isActive = (n: (typeof NAV)[number]) => (n.end ? pathname === n.to : pathname.startsWith(n.to))
+  const isActive = (n: (typeof NAV)[number]) => (n.end ? pathname === n.to : pathname.startsWith(n.to) || (n.to === '/app/amigos' && pathname.startsWith('/app/perfil')))
 
   useEffect(() => {
     if (!error) return
@@ -56,7 +57,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* sidebar desktop */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-line bg-ink-2 p-5 lg:flex">
         <Logo to="/app" />
-        <div className="mt-8 rounded-2xl border border-line bg-panel p-4">
+        <Link href={`/app/perfil/${state.user.id}`} className="mt-8 block rounded-2xl border border-line bg-panel p-4 transition hover:border-white/20" title="Ver meu perfil">
           <div className="text-xs text-dim">Clube</div>
           <div className="truncate font-display text-base font-extrabold">{state.user.club}</div>
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -69,7 +70,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
               <div className="tabular font-bold text-brand">{fmt(state.total)}</div>
             </div>
           </div>
-        </div>
+        </Link>
         <nav className="mt-6 flex flex-col gap-1">
           {NAV.map((n) => {
             const active = isActive(n)
@@ -172,7 +173,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       {/* bottom nav mobile */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ink-2/95 backdrop-blur-xl lg:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-6">
+        <div className="mx-auto grid max-w-lg grid-cols-7">
           {NAV.map((n) => {
             const active = isActive(n)
             return (

@@ -1,7 +1,7 @@
 import 'server-only'
 import { EventEmitter } from 'node:events'
 import { catalogSource, FORMATIONS, MAPS, PLAYERS, TEAMS, playerById, setCatalog, START_BUDGET, teamById } from '@/data/game'
-import { lineupScore, matchScouts, minToValorize, round2, scoutPoints } from '@/data/rules'
+import { lineupScore, matchScouts, priceDelta, round2, scoutPoints } from '@/data/rules'
 import type { FeedItem, LeagueRow, LiveMap, Match, PlayerLine, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
 import { buildCatalog, CATALOG_SCHEMA, loadStoredCatalog, storeCatalog, type CatalogWithPairs, type Pairing } from './catalog'
 import { db, kvGet, kvSet } from './db'
@@ -37,6 +37,8 @@ interface World {
   version?: number
   /** rodada de teste: confrontos e resultados simulados (não vêm das fontes) */
   test?: boolean
+  /** partidas cujo desempenho já valorizou/desvalorizou os jogadores nesta rodada */
+  valued?: string[]
 }
 
 export class GameError extends Error {}
@@ -262,6 +264,7 @@ class Engine {
       prices: prev?.prices ?? {},
       variation: prev?.variation ?? {},
       points: {},
+      valued: [],
       feed: [],
       feedSeq: prev?.feedSeq ?? 0,
       tickNo: prev?.tickNo ?? 0,
@@ -325,7 +328,7 @@ class Engine {
     if (this.world.phase !== 'aberto') return
     if (!this.world.matches.length) return
     if (this.world.test) return this.testSimulate()
-    Object.assign(this.world, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [] })
+    Object.assign(this.world, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [], variation: {}, valued: [] })
     this.nextPollAt = Date.now()
     this.persist()
     this.broadcastWorld()
@@ -344,23 +347,9 @@ class Engine {
       t.history = [...t.history, { rodada: w.rodada, pts }].slice(-30)
       saveTeam(r.user_id, t)
     }
-    // desempenho por jogador + valorização
-    const ins = d.prepare('INSERT OR REPLACE INTO player_rounds (rodada, player_id, pts) VALUES (?, ?, ?)')
-    const variation: Record<string, number> = {}
-    // só quem jogou de verdade (partida com resultado) pontua e varia de preço
-    const played = new Set(w.matches.filter((m) => m.status === 'finished' || m.maps.some((x) => x.status === 'finished')).flatMap((m) => [m.a, m.b]))
-    for (const p of PLAYERS) {
-      if (!played.has(p.teamId)) {
-        variation[p.id] = 0
-        continue
-      }
-      const got = w.points[p.id] ?? 0
-      ins.run(w.rodada, p.id, got)
-      const v = round2(Math.max(-2.5, Math.min(3, (got - minToValorize(p)) * 0.14)))
-      variation[p.id] = v
-      w.prices[p.id] = round2(Math.max(2, (w.prices[p.id] ?? p.price) + v))
-    }
-    Object.assign(w, { phase: 'encerrado', phaseEndsAt: Date.now() + CLOSED_MS, variation })
+    // valorização das partidas que ainda não foram precificadas (ex.: encerradas no meio)
+    for (const m of w.matches) this.valorize(m)
+    Object.assign(w, { phase: 'encerrado', phaseEndsAt: Date.now() + CLOSED_MS })
     // encerrada antes do fim (controle manual): o que não terminou fica sem resultado
     w.matches = w.matches.map((m) => (m.done ? m : { ...m, done: true, status: m.status === 'finished' ? m.status : 'void' }))
     this.persist()
@@ -463,10 +452,36 @@ class Engine {
     }
     w.points = points
     w.feed = [...fresh, ...w.feed].slice(0, 60)
+    // cada partida que termina já valoriza/desvaloriza os jogadores dela
+    let priced = false
+    for (const m of next) if (m.done && this.valorize(m)) priced = true
     const payload: TickPayload = { tickNo: w.tickNo, matches: w.matches, points: w.points, pulses, feed: fresh }
     this.events.emit('tick', payload)
     this.persist()
     if (w.matches.every((m) => m.done)) this.finish()
+    else if (priced) this.broadcastWorld()
+  }
+
+  /**
+   * Aplica a variação de preço pelo desempenho na partida (uma vez por partida).
+   * Só conta partida com resultado real: série encerrada ou ao menos um mapa terminado.
+   */
+  private valorize(m: Match) {
+    const w = this.world
+    w.valued ??= []
+    if (w.valued.includes(m.id) || m.status === 'void') return false
+    if (m.status !== 'finished' && !m.maps.some((x) => x.status === 'finished')) return false
+    w.valued.push(m.id)
+    const ins = db().prepare('INSERT OR REPLACE INTO player_rounds (rodada, player_id, pts) VALUES (?, ?, ?)')
+    for (const p of PLAYERS) {
+      if (p.teamId !== m.a && p.teamId !== m.b) continue
+      const got = w.points[p.id] ?? 0
+      ins.run(w.rodada, p.id, got)
+      const v = priceDelta(p, got)
+      w.variation[p.id] = v
+      w.prices[p.id] = round2(Math.max(2, (w.prices[p.id] ?? p.price) + v))
+    }
+    return true
   }
 
   // ---------------------------------------------------------------- modo de teste
@@ -489,7 +504,7 @@ class Engine {
   testSimulate() {
     const w = this.world
     if (!w.test || w.phase !== 'aberto') throw new GameError('Abra o mercado de teste antes de simular.')
-    Object.assign(w, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [] })
+    Object.assign(w, { phase: 'aovivo', phaseEndsAt: null, points: {}, feed: [], variation: {}, valued: [] })
     w.matches = w.matches.map((m) => ({ ...m, status: 'live', beginAt: new Date().toISOString() }))
     this.nextPollAt = Date.now() + 600
     this.persist()
