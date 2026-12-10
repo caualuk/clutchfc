@@ -9,6 +9,7 @@ import { matchScouts, scoutPoints } from '../../data/rules'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill, TeamBadge } from './index'
 import { PlayerSheet } from './PlayerSheet'
+import { Scoreboard } from './Scoreboard'
 
 const ROLE_ORDER: Role[] = ['IGL', 'AWP', 'ENTRY', 'LURKER', 'SUPORTE', 'COACH']
 
@@ -30,13 +31,18 @@ export function MatchSheet({ match, onClose }: { match: Match | null; onClose: (
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 280, damping: 32 }}
-              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col overflow-y-auto border-l border-line bg-ink-2"
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-5xl flex-col overflow-y-auto border-l border-line bg-ink-2"
               role="dialog"
               aria-label="Detalhes da partida"
             >
               <Header m={m} onClose={onClose} />
               <div className="space-y-6 p-5">
                 <Maps m={m} />
+                <section>
+                  <h3 className="mb-3 font-display text-sm font-black tracking-widest text-dim uppercase">Scoreboard</h3>
+                  <Scoreboard m={m} test={!!state.test} onPlayer={setPlayer} />
+                </section>
+                <h3 className="font-display text-sm font-black tracking-widest text-dim uppercase">Scouts e elencos</h3>
                 <div className="grid gap-4 md:grid-cols-2">
                   {(['a', 'b'] as const).map((side) => (
                     <TeamColumn key={side} m={m} side={side} owned={lineupIds} captainId={state.captainId} points={state.points} prices={state.prices} variation={state.variation} onPlayer={setPlayer} />

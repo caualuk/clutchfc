@@ -2,7 +2,7 @@ import 'server-only'
 import { EventEmitter } from 'node:events'
 import { catalogSource, FORMATIONS, MAPS, PLAYERS, TEAMS, playerById, setCatalog, START_BUDGET, teamById } from '@/data/game'
 import { lineupScore, matchScouts, minToValorize, round2, scoutPoints } from '@/data/rules'
-import type { FeedItem, LeagueRow, LiveMap, Match, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
+import type { FeedItem, LeagueRow, LiveMap, Match, PlayerLine, Phase, TeamState, TickPayload, WorldPublic } from '@/data/types'
 import { buildCatalog, CATALOG_SCHEMA, loadStoredCatalog, storeCatalog, type CatalogWithPairs, type Pairing } from './catalog'
 import { db, kvGet, kvSet } from './db'
 import { diffFeed, refreshMatches } from './live'
@@ -57,6 +57,75 @@ function mapEnded(a: number, b: number) {
   const block = Math.floor((played - 25) / 6)
   return Math.max(a, b) - (12 + 3 * block) === 4
 }
+const weighted = <T,>(items: T[], w: (x: T) => number) => {
+  let r = Math.random() * items.reduce((s, x) => s + w(x), 0)
+  for (const it of items) if ((r -= w(it)) <= 0) return it
+  return items[items.length - 1]
+}
+const blankLine = (): PlayerLine => ({ k: 0, a: 0, d: 0, dmg: 0, hs: 0, kast: 0, fk: 0, fd: 0 })
+
+/**
+ * Stats de um round simulado (só no modo teste): quem matou quem, assistências,
+ * dano, headshots, entry kills e KAST de cada jogador.
+ */
+function simRoundStats(map: LiveMap, teamA: string, teamB: string, aWins: boolean) {
+  const rosterOf = (t: string) => PLAYERS.filter((p) => p.teamId === t && p.role !== 'COACH').slice(0, 5)
+  const A = rosterOf(teamA)
+  const B = rosterOf(teamB)
+  if (!A.length || !B.length) return
+  const lines = (map.players ??= {})
+  for (const p of [...A, ...B]) lines[p.id] ??= blankLine()
+  const W = aWins ? A : B
+  const L = aWins ? B : A
+  const alive = new Set([...A, ...B].map((p) => p.id))
+  const touched = new Set<string>()
+  // o time que perde o round quase sempre é eliminado; quem vence perde 0–4
+  let toKillL = Math.random() < 0.8 ? L.length : Math.max(1, L.length - pick([1, 2]))
+  let toKillW = weighted([0, 1, 2, 3, 4], (n) => [0.15, 0.27, 0.27, 0.19, 0.12][n])
+  const killPower = (p: (typeof A)[number]) => (p.role === 'AWP' ? 1.35 : p.role === 'ENTRY' ? 1.2 : 1) * p.skill
+  let first = true
+  let lastVictim: { id: string; team: 'W' | 'L'; killer: string } | null = null
+  while (toKillL + toKillW > 0) {
+    const wKills = Math.random() < toKillL / (toKillL + toKillW)
+    const killers = (wKills ? W : L).filter((p) => alive.has(p.id))
+    const victims = (wKills ? L : W).filter((p) => alive.has(p.id))
+    if (!killers.length || !victims.length) break
+    const killer = weighted(killers, killPower)
+    const victim = weighted(victims, (p) => 2 - p.skill)
+    alive.delete(victim.id)
+    const kl = lines[killer.id]
+    const vl = lines[victim.id]
+    kl.k++
+    kl.dmg += 78 + Math.floor(Math.random() * 22)
+    if (Math.random() < 0.45) kl.hs++
+    vl.d++
+    if (first) {
+      kl.fk++
+      vl.fd++
+      first = false
+    }
+    touched.add(killer.id)
+    // trade: o assassino do companheiro morre logo em seguida
+    if (lastVictim && lastVictim.killer === victim.id) touched.add(lastVictim.id)
+    lastVictim = { id: victim.id, team: wKills ? 'L' : 'W', killer: killer.id }
+    const mates = killers.filter((p) => p.id !== killer.id)
+    if (mates.length && Math.random() < 0.38) {
+      const as = pick(mates)
+      lines[as.id].a++
+      lines[as.id].dmg += 25 + Math.floor(Math.random() * 45)
+      touched.add(as.id)
+    }
+    if (wKills) toKillL--
+    else toKillW--
+  }
+  // dano de "chip" (granadas, tiros que não mataram) e KAST
+  for (const p of [...A, ...B]) {
+    lines[p.id].dmg += Math.floor(Math.random() * 20)
+    if (alive.has(p.id)) touched.add(p.id)
+    if (touched.has(p.id)) lines[p.id].kast++
+  }
+}
+
 const emptyLineup = (formationId: string) => Object.fromEntries(FORMATIONS.find((f) => f.id === formationId)!.slots.map((s) => [s.key, null]))
 const teamName = (id: string) => teamById(id)?.name ?? id
 
@@ -435,7 +504,14 @@ class Engine {
     const say = (m: Match, text: string) => feed.push({ id: ++w.feedSeq, matchId: m.id, text: `[TESTE] ${text}` })
     const next = w.matches.map((m0) => {
       if (m0.done) return m0
-      const m: Match = { ...m0, maps: m0.maps.map((x) => ({ ...x, halves: x.halves.map((h) => [...h] as [number, number]) })) }
+      const m: Match = {
+        ...m0,
+        maps: m0.maps.map((x) => ({
+          ...x,
+          halves: x.halves.map((h) => [...h] as [number, number]),
+          players: x.players ? Object.fromEntries(Object.entries(x.players).map(([k, v]) => [k, { ...v }])) : undefined,
+        })),
+      }
       const pA = winProb(m.a, m.b)
       for (let r = 0; r < TEST_ROUNDS_PER_TICK && !m.done; r++) {
         let map = m.maps.find((x) => x.status === 'live')
@@ -446,6 +522,7 @@ class Engine {
         }
         // um round: o favorito vence mais, mas com bastante variação
         const aWins = Math.random() < 0.5 + (pA - 0.5) * 0.6
+        simRoundStats(map, m.a, m.b, aWins)
         const played = map.a + map.b
         // halves: 12 rounds cada no regulamentar, 3 em cada half da prorrogação
         const halfIdx = played < 24 ? Math.floor(played / 12) : 2 + Math.floor((played - 24) / 3)

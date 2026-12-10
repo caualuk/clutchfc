@@ -16,7 +16,25 @@ export interface MatchMeta {
   bestOf?: number
 }
 
+/** linha de um jogador no scoreboard de um mapa */
+export interface PlayerLine {
+  k: number
+  a: number
+  d: number
+  /** dano total */
+  dmg: number
+  /** kills com headshot */
+  hs: number
+  /** rounds com kill, assist, sobrevivência ou trade (KAST) */
+  kast: number
+  /** primeiro abate do round / primeira morte */
+  fk: number
+  fd: number
+}
+
 export interface LiveMap {
+  /** stats individuais por jogador (só quando a fonte informa — hoje, apenas na rodada de teste) */
+  players?: Record<string, PlayerLine>
   name: string
   a: number
   b: number
