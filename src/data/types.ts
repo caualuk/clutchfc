@@ -268,3 +268,47 @@ export interface Profile extends SocialUser {
     slots: { key: string; role: string; playerId: string | null }[]
   } | null
 }
+
+// ---------- stats reais por jogador (DRAFT5, acesso autorizado) ----------
+export interface RealPlayerLine {
+  /** id do jogador na PandaScore (o mesmo do catálogo) */
+  extId: number
+  /** id no catálogo do Clutch FC, quando o jogador está no mercado */
+  playerId: string | null
+  nick: string
+  photo: string | null
+  teamExtId: number
+  k: number
+  a: number
+  d: number
+  hs: number
+  adr: number
+  kast: number
+  rating: number
+  /** primeiros abates − primeiras mortes */
+  fkDiff: number
+  flashAssists: number
+}
+
+export interface RealGame {
+  id: number
+  position: number
+  map: string
+  status: 'not_started' | 'running' | 'finished'
+  /** rounds vencidos por time (id da PandaScore) */
+  score: Record<string, number>
+  winnerExtId: number | null
+  players: RealPlayerLine[]
+}
+
+export interface RealMatchStats {
+  /** id da partida na PandaScore */
+  matchId: number
+  source: 'draft5'
+  url: string
+  fetchedAt: number
+  /** partida encerrada com stats completas: não muda mais */
+  final: boolean
+  teams: { extId: number; name: string; acronym: string | null; logo: string | null }[]
+  games: RealGame[]
+}

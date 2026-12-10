@@ -20,6 +20,7 @@ Regra geral do projeto: só coletamos onde o acesso automatizado é permitido. N
 | **HLTV** | ✅ | ✅ | ✅ (Rating proprietário) | ✅ | ✅ | ✅ | ❌ Cloudflare (403 nos testes); termos proíbem coleta | — |
 | **Esports Charts** | ❌ | ❌ | ❌ | ❌ (é audiência) | ❌ | parcial | ❌ Cloudflare (403); API comercial | pago |
 | **bo3.gg** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ `robots.txt`: `Disallow: /api/` e páginas de partida | — |
+| **DRAFT5** (Gamers Club) | ❌ | ✅ | ✅ por mapa (K/A/D, HS, ADR, KAST, rating, entry, flash assists) | ✅ | ✅ | ✅ | ✅ **autorizado pelo DRAFT5 por e-mail** (2026-12-10); `robots.txt` libera tudo | grátis |
 | **GRID** | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ por contrato | comercial sob consulta; **não há plano aberto** |
 | **VLR.gg** | — | — | — | — | — | — | — | não cobre CS2 (é Valorant) |
 | **Datasets do Kaggle (HLTV)** | — | — | — | — | — | — | ❌ normalmente raspados da HLTV; licença de origem incompatível | — |
@@ -97,3 +98,11 @@ Regra geral do projeto: só coletamos onde o acesso automatizado é permitido. N
 | KAST, Impact, Rating, first kills de tier S | Fontes pagas, ou parsing de demos se houver fonte autorizada | 💰 / ⏳ |
 
 **Consequência:** sem fontes pagas, a plataforma terá estatísticas individuais completas para o circuito da FACEIT, e ranking, partidas e resultados para todo o resto. Os campos sem fonte ficam `NULL` com o motivo registrado. Não serão estimados nem inventados.
+
+## DRAFT5: stats reais por jogador (em uso)
+
+- **Autorização:** o dono do projeto recebeu do DRAFT5, por e-mail, liberação para a coleta (2026-12-10). Sem essa liberação os termos de uso (Gamers Club) proibiriam reproduzir o conteúdo. Se ela for revogada, desligue com `DRAFT5_SCRAPER=off`.
+- **O que se lê:** páginas públicas `https://draft5.gg/partida/{id}`. Elas embutem, no payload do Next.js, os jogos da partida no formato da PandaScore: mapa, placar por time e, por jogador, kills, assists, deaths, headshots, ADR, KAST, rating, first kills (diferença) e flash assists.
+- **Cruzamento:** as listagens `/` e `/resultados` trazem, por partida, o `matchId` do DRAFT5 e o `pandaScoreId`. Os ids de jogador e de time também são os da PandaScore, então o cruzamento com o catálogo é exato, sem comparar nomes.
+- **Coleta educada:** uma requisição por vez, com pelo menos 2,5 s entre elas, e User-Agent identificado. Partida encerrada é buscada uma única vez e fica guardada no banco (`real_stats`). Partida em andamento é lida no máximo a cada 90 s, e só quando alguém abre o scoreboard dela.
+- **Código:** `src/server/draft5.ts`, rota `GET /api/esports/match/{idPandaScore}/stats`, componente `RealScoreboard`.

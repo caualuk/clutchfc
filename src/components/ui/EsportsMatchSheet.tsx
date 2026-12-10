@@ -9,7 +9,8 @@ import type { EsportsMatch, EsportsMatchDetail, EsportsTeam } from '../../data/t
 import { fmt, useGame } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill } from './index'
 import { PlayerSheet } from './PlayerSheet'
-import { Scoreboard, ScoreboardUnavailable } from './Scoreboard'
+import { Scoreboard } from './Scoreboard'
+import { RealScoreboard } from './RealScoreboard'
 import { dateTime, relativeTo } from '../../lib/when'
 
 function Crest({ team, size = 48 }: { team: EsportsTeam | null; size?: number }) {
@@ -103,8 +104,8 @@ export function EsportsMatchSheet({ match, onClose }: { match: EsportsMatch | nu
 }
 
 /**
- * Scoreboard sincronizado com o Ao vivo da plataforma: quando a partida faz parte da
- * rodada, usa o mesmo estado (atualizado em tempo real pelo stream do servidor).
+ * Scoreboard da partida: stats reais por jogador (DRAFT5). Na rodada de teste, mostra o
+ * mesmo scoreboard simulado do Ao vivo (atualizado em tempo real pelo stream do servidor).
  */
 function LiveScoreboard({ match, onPlayer }: { match: EsportsMatch; onPlayer: (id: string) => void }) {
   const { state } = useGame()
@@ -114,7 +115,7 @@ function LiveScoreboard({ match, onPlayer }: { match: EsportsMatch; onPlayer: (i
       <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-black tracking-widest text-dim uppercase">
         Scoreboard {inRound?.status === 'live' && <LiveDot />}
       </h3>
-      {inRound ? <Scoreboard m={inRound} test={!!state.test} onPlayer={onPlayer} /> : <ScoreboardUnavailable outOfRound />}
+      {inRound && state.test ? <Scoreboard m={inRound} test onPlayer={onPlayer} /> : <RealScoreboard psId={match.id} onPlayer={onPlayer} />}
     </section>
   )
 }

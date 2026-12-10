@@ -66,6 +66,13 @@ export function db(): DatabaseSync {
       joined_at INTEGER NOT NULL,
       PRIMARY KEY (community_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS real_stats (
+      ps_match_id INTEGER PRIMARY KEY,
+      source TEXT NOT NULL,
+      data TEXT NOT NULL,
+      final INTEGER NOT NULL DEFAULT 0,
+      fetched_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS kv (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

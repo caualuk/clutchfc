@@ -11,6 +11,7 @@ import { Delta, LiveDot, PlayerAvatar, RolePill, TeamBadge } from './index'
 import { PlayerSheet } from './PlayerSheet'
 import { dateTime } from '../../lib/when'
 import { Scoreboard } from './Scoreboard'
+import { RealScoreboard } from './RealScoreboard'
 
 const ROLE_ORDER: Role[] = ['IGL', 'AWP', 'ENTRY', 'LURKER', 'SUPORTE', 'COACH']
 
@@ -41,7 +42,7 @@ export function MatchSheet({ match, onClose }: { match: Match | null; onClose: (
                 <Maps m={m} />
                 <section>
                   <h3 className="mb-3 font-display text-sm font-black tracking-widest text-dim uppercase">Scoreboard</h3>
-                  <Scoreboard m={m} test={!!state.test} onPlayer={setPlayer} />
+                  {state.test ? <Scoreboard m={m} test onPlayer={setPlayer} /> : <RealScoreboard psId={m.meta?.extId} onPlayer={setPlayer} />}
                 </section>
                 <h3 className="font-display text-sm font-black tracking-widest text-dim uppercase">Scouts e elencos</h3>
                 <div className="grid gap-4 md:grid-cols-2">

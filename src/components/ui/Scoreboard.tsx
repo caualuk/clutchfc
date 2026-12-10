@@ -45,7 +45,7 @@ const ZERO: PlayerLine = { k: 0, a: 0, d: 0, dmg: 0, hs: 0, kast: 0, fk: 0, fd: 
 const COLS = 'grid-cols-[minmax(170px,1.6fr)_96px_repeat(4,44px)_56px_52px_56px_52px_56px_64px]'
 
 /** aviso quando ainda não há stats por jogador para a partida */
-export function ScoreboardUnavailable({ test }: { test?: boolean; outOfRound?: boolean }) {
+export function ScoreboardUnavailable({ test, uncovered }: { test?: boolean; uncovered?: boolean }) {
   return (
     <div className="flex gap-3 rounded-2xl border border-line bg-panel p-4 text-sm text-muted">
       <Lock className="mt-0.5 size-4 shrink-0 text-dim" />
@@ -53,7 +53,9 @@ export function ScoreboardUnavailable({ test }: { test?: boolean; outOfRound?: b
         <div className="font-bold text-white">Scoreboard por jogador</div>
         {test
           ? 'As estatísticas aparecem assim que o primeiro round for simulado.'
-          : 'O scoreboard com K/A/D fica disponível após o fim da partida.'}
+          : uncovered
+            ? 'Esta partida não é coberta pela fonte de stats (DRAFT5), então não há K/A/D por jogador.'
+            : 'O scoreboard com K/A/D fica disponível após o fim de cada mapa.'}
       </div>
     </div>
   )
