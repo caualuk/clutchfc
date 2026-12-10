@@ -45,7 +45,7 @@ const ZERO: PlayerLine = { k: 0, a: 0, d: 0, dmg: 0, hs: 0, kast: 0, fk: 0, fd: 
 const COLS = 'grid-cols-[minmax(170px,1.6fr)_96px_repeat(4,44px)_56px_52px_56px_52px_56px_64px]'
 
 /** aviso quando ainda não há stats por jogador para a partida */
-export function ScoreboardUnavailable({ test, outOfRound }: { test?: boolean; outOfRound?: boolean }) {
+export function ScoreboardUnavailable({ test }: { test?: boolean; outOfRound?: boolean }) {
   return (
     <div className="flex gap-3 rounded-2xl border border-line bg-panel p-4 text-sm text-muted">
       <Lock className="mt-0.5 size-4 shrink-0 text-dim" />
@@ -53,7 +53,7 @@ export function ScoreboardUnavailable({ test, outOfRound }: { test?: boolean; ou
         <div className="font-bold text-white">Scoreboard por jogador</div>
         {test
           ? 'As estatísticas aparecem assim que o primeiro round for simulado.'
-          : `K/A/D, ADR, KAST e rating de cada jogador exigem uma fonte de stats individuais (FACEIT Data API ou PandaScore Historical/Live) — no plano atual a PandaScore só informa o resultado dos mapas.${outOfRound ? ' Esta partida também não faz parte da rodada do Clutch FC.' : ''}`}
+          : 'O scoreboard com K/A/D fica disponível após o fim da partida.'}
       </div>
     </div>
   )
