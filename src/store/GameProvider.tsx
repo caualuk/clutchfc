@@ -52,7 +52,9 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
 
 export function GameProvider({ initial, children }: { initial: { user: PublicUser; team: TeamState; world: WorldPublic }; children: ReactNode }) {
   const { bump } = useCatalog()
-  const [user] = useState(initial.user)
+  const [user, setUser] = useState(initial.user)
+  // dados da conta mudaram (router.refresh em Conta): acompanha o que o servidor mandou
+  useEffect(() => setUser(initial.user), [initial.user.id, initial.user.name, initial.user.club, initial.user.email, initial.user.guest]) // eslint-disable-line react-hooks/exhaustive-deps
   const [team, setTeam] = useState<TeamState>(initial.team)
   const [world, setWorld] = useState<WorldPublic>(initial.world)
   const [pulses, setPulses] = useState<Record<string, { delta: number; n: number }>>({})

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { AlertTriangle, CalendarDays, Database, LayoutGrid, LogOut, Radio, ShoppingCart, Swords, Timer, Trophy, Users, Wifi, WifiOff, X } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CircleUserRound, Database, LayoutGrid, LogOut, Radio, ShoppingCart, Swords, Timer, Trophy, Users, Wifi, WifiOff, X } from 'lucide-react'
 import { fmt, useGame } from '../../store/GameProvider'
 import { LiveDot, Logo } from '../../components/ui'
 import { TestPanel } from '../../components/ui/TestPanel'
@@ -93,6 +93,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <Database className="size-3.5" />
             {state.source === 'pandascore' ? 'Dados reais · PandaScore' : 'Dados de demonstração'}
           </div>
+          <Link
+            href="/app/conta"
+            className={clsx('flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm transition hover:bg-white/5 hover:text-white', pathname === '/app/conta' ? 'text-white' : 'text-dim')}
+          >
+            <CircleUserRound className="size-4" /> Conta
+          </Link>
           <button
             onClick={() => dispatch({ type: 'logout' })}
             className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-dim transition hover:bg-white/5 hover:text-white"
@@ -105,8 +111,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* barra de status (estilo cartola: patrimônio / mercado / parcial) */}
       <div className="sticky top-0 z-30 border-b border-line bg-ink/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 md:px-8">
-          <div className="lg:hidden">
+          <div className="flex items-center gap-3 lg:hidden">
             <Logo to="/app" />
+            <Link href="/app/conta" aria-label="Conta" className="text-dim hover:text-white">
+              <CircleUserRound className="size-5" />
+            </Link>
           </div>
           <div className="hidden items-center gap-3 text-sm text-dim lg:flex">
             <span>
@@ -146,6 +155,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
           transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8"
         >
+          {/* convidado: lembra de salvar o clube com login e senha */}
+          {state.user.guest && pathname !== '/app/conta' && (
+            <Link
+              href="/app/conta"
+              className="mb-5 flex items-center gap-3 rounded-2xl border border-brand/40 bg-brand/[0.06] px-4 py-3 text-sm text-muted transition hover:border-brand"
+            >
+              <AlertTriangle className="size-4 shrink-0 text-brand" />
+              <span>
+                Você está como <b className="text-white">convidado</b>: se sair, perde o clube. <span className="font-semibold text-brand">Criar login e senha →</span>
+              </span>
+            </Link>
+          )}
           {children}
         </motion.main>
       </AnimatePresence>
