@@ -4,13 +4,14 @@ import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { ArrowRight, Flag, Map as MapIcon, Play } from 'lucide-react'
+import { ArrowRight, CalendarClock, Flag, Map as MapIcon, Play } from 'lucide-react'
 import { playerById, teamById } from '../../data/game'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Button, LiveDot, PlayerAvatar, TeamBadge } from '../../components/ui'
 import { PlayerRow } from '../../components/ui/PlayerRow'
 import { MatchSheet } from '../../components/ui/MatchSheet'
 import { CountUp } from '../../components/bits'
+import { dateTime, relativeTo } from '../../lib/when'
 
 export default function AoVivo() {
   const { state, dispatch, partial, formation, lineupIds } = useGame()
@@ -138,7 +139,6 @@ export default function AoVivo() {
   )
 }
 
-const timeFmt = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 function MatchCard({ m, onOpen }: { m: Match; onOpen: () => void }) {
   const A = teamById(m.a)
@@ -172,8 +172,13 @@ function MatchCard({ m, onOpen }: { m: Match; onOpen: () => void }) {
             <LiveDot /> {m.map ? (m.round > 0 ? `${m.map.toUpperCase()} · ROUND ${m.round + 1}` : m.map.toUpperCase()) : 'AO VIVO'}
           </span>
         ) : (
-          <span className="shrink-0">{m.beginAt ? timeFmt.format(new Date(m.beginAt)).toUpperCase() : 'EM BREVE'}</span>
+          <span className="shrink-0 text-white/80">{relativeTo(m.beginAt)?.toUpperCase() ?? 'EM BREVE'}</span>
         )}
+      </div>
+      <div className="-mt-1.5 mb-3 flex items-center gap-1.5 text-xs text-muted">
+        <CalendarClock className="size-3.5 text-dim" />
+        <span className="font-semibold text-white/80">{dateTime(m.beginAt)}</span>
+        {m.meta?.league && <span className="truncate text-dim">· {m.meta.league}</span>}
       </div>
       <div className="flex items-center justify-between">
         <TeamSide team={A} odd={m.oddA} win={finished && m.mapsA > m.mapsB} />

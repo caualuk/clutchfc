@@ -3,12 +3,13 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { Clock, Crown, ExternalLink, Info, MapPin, Star, Tv, X } from 'lucide-react'
+import { CalendarClock, Clock, Crown, ExternalLink, Info, MapPin, Star, Tv, X } from 'lucide-react'
 import { CAPTAIN_MULT, playerById } from '../../data/game'
 import type { EsportsMatch, EsportsMatchDetail, EsportsTeam } from '../../data/types'
 import { fmt, useGame } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill } from './index'
 import { PlayerSheet } from './PlayerSheet'
+import { dateTime, relativeTo } from '../../lib/when'
 
 function Crest({ team, size = 48 }: { team: EsportsTeam | null; size?: number }) {
   return (
@@ -111,6 +112,10 @@ function Header({ m, onClose }: { m: EsportsMatch; onClose: () => void }) {
         {running && <LiveDot />}
         <span className="truncate">{[m.league, m.serie || m.tournament, `MD${m.bestOf}`].filter(Boolean).join(' · ')}</span>
         <span className="shrink-0 text-white/60">{running ? '· AO VIVO' : finished ? '· FINAL' : ''}</span>
+      </div>
+      <div className="-mt-2 mb-4 flex items-center gap-1.5 text-xs font-semibold text-white/80">
+        <CalendarClock className="size-3.5 text-dim" /> {dateTime(m.beginAt)}
+        {relativeTo(m.beginAt) && <span className="font-normal text-dim">· {relativeTo(m.beginAt)}</span>}
       </div>
       <div className="flex items-center gap-3">
         {m.teams.map((t, i) => {

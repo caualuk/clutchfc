@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { BadgeCheck, Crown, CalendarClock, CircleDot, TriangleAlert, ExternalLink, Info, ListChecks, Medal, RefreshCw, Swords, Trophy, Tv, Users } from 'lucide-react'
 import type { EsportsFeed, EsportsMatch, EsportsTeam, EsportsTournament } from '../../data/types'
 import { useGame } from '../../store/GameProvider'
 import { LiveDot } from '../../components/ui'
+import { dateTime, dayKey, dayLabel, hourOf, relativeTo } from '../../lib/when'
 import { EsportsMatchSheet } from '../../components/ui/EsportsMatchSheet'
 
 type Tab = 'running' | 'upcoming' | 'past' | 'tournaments'
@@ -17,17 +18,7 @@ const TABS: { id: Tab; label: string; icon: typeof Swords }[] = [
   { id: 'tournaments', label: 'Campeonatos', icon: Trophy },
 ]
 
-const dateFmt = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 const dayFmt = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' })
-
-function relative(iso: string | null) {
-  if (!iso) return 'a definir'
-  const diff = new Date(iso).getTime() - Date.now()
-  const h = Math.round(diff / 3600_000)
-  if (Math.abs(diff) < 3600_000) return diff > 0 ? `em ${Math.max(1, Math.round(diff / 60_000))} min` : 'agora'
-  if (Math.abs(h) < 24) return diff > 0 ? `em ${h}h` : `há ${-h}h`
-  return dateFmt.format(new Date(iso))
-}
 
 function Logo({ src, name, size = 40 }: { src: string | null; name: string; size?: number }) {
   return (
@@ -114,8 +105,9 @@ function MatchCard({ m, inRound, onOpen }: { m: EsportsMatch; inRound: boolean; 
               FINAL
             </span>
           ) : (
-            <span className="flex items-center gap-1">
-              <CalendarClock className="size-3.5" /> {relative(m.beginAt)}
+            <span className="flex items-center gap-1 text-white/80">
+              <CalendarClock className="size-3.5" /> {m.beginAt ? hourOf(m.beginAt) : 'a definir'}
+              {relativeTo(m.beginAt) && <span className="text-dim">· {relativeTo(m.beginAt)}</span>}
             </span>
           )}
         </div>
@@ -136,9 +128,13 @@ function MatchCard({ m, inRound, onOpen }: { m: EsportsMatch; inRound: boolean; 
         </div>
         <TeamSide team={m.teams[1]} won={winB} lost={finished && winA} right />
       </div>
-      {(m.stream || m.tournament) && (
-        <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs text-dim">
-          <span className="truncate">{m.tournament}</span>
+      {(
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs text-dim">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <CalendarClock className="size-3.5 shrink-0" />
+            <span className="shrink-0 font-semibold text-white/80">{dateTime(m.beginAt)}</span>
+            {m.tournament && <span className="truncate">· {m.tournament}</span>}
+          </span>
           {m.stream && (
             <a href={m.stream} onClick={(e) => e.stopPropagation()} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-1 font-semibold text-brand hover:underline">
               <Tv className="size-3.5" /> Assistir <ExternalLink className="size-3" />
@@ -190,6 +186,16 @@ function TournamentCard({ t }: { t: EsportsTournament }) {
       )}
     </motion.div>
   )
+}
+
+/** agrupa as partidas por dia, mantendo a ordem da lista */
+function groupByDay(list: EsportsMatch[]): [string, EsportsMatch[]][] {
+  const groups = new Map<string, EsportsMatch[]>()
+  for (const m of list) {
+    const k = dayKey(m.beginAt)
+    groups.set(k, [...(groups.get(k) ?? []), m])
+  }
+  return [...groups.entries()]
 }
 
 export default function Partidas() {
@@ -267,7 +273,18 @@ export default function Partidas() {
           <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="grid gap-3 md:grid-cols-2">
             {tab === 'tournaments'
               ? feed.tournaments.map((t) => <TournamentCard key={t.id} t={t} />)
-              : feed[tab].map((m) => <MatchCard key={m.id} m={m} inRound={typeof m.id === 'number' && inRound.has(m.id)} onOpen={() => setOpen(m)} />)}
+              : groupByDay(feed[tab]).map(([key, list]) => (
+                  <Fragment key={key}>
+                    <h2 className="col-span-full mt-2 flex items-center gap-2 text-sm font-bold text-white first:mt-0">
+                      <CalendarClock className="size-4 text-brand" />
+                      {list[0].beginAt ? dayLabel(list[0].beginAt, true) : 'Data a definir'}
+                      <span className="font-normal text-dim">· {list.length} {list.length === 1 ? 'partida' : 'partidas'}</span>
+                    </h2>
+                    {list.map((m) => (
+                      <MatchCard key={m.id} m={m} inRound={typeof m.id === 'number' && inRound.has(m.id)} onOpen={() => setOpen(m)} />
+                    ))}
+                  </Fragment>
+                ))}
             {(tab === 'tournaments' ? feed.tournaments : feed[tab]).length === 0 && (
               <div className="col-span-full flex flex-col items-center gap-2 rounded-3xl border border-dashed border-line py-16 text-dim">
                 <Swords className="size-6" />

@@ -3,12 +3,13 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { Crown, Info, Star, X } from 'lucide-react'
+import { CalendarClock, Crown, Info, Star, X } from 'lucide-react'
 import { CAPTAIN_MULT, PLAYERS, SCOUTS, teamById, type Role, type Scout } from '../../data/game'
 import { matchScouts, scoutPoints } from '../../data/rules'
 import { fmt, signed, useGame, type Match } from '../../store/GameProvider'
 import { Delta, LiveDot, PlayerAvatar, RolePill, TeamBadge } from './index'
 import { PlayerSheet } from './PlayerSheet'
+import { dateTime } from '../../lib/when'
 import { Scoreboard } from './Scoreboard'
 
 const ROLE_ORDER: Role[] = ['IGL', 'AWP', 'ENTRY', 'LURKER', 'SUPORTE', 'COACH']
@@ -75,6 +76,9 @@ function Header({ m, onClose }: { m: Match; onClose: () => void }) {
         {m.status === 'live' && <LiveDot />}
         {[m.meta?.league, m.meta?.tournament, `MD${m.bestOf}`].filter(Boolean).join(' · ')}
         <span className="ml-1 text-white/60">{finished ? '· FINAL' : m.status === 'live' ? '· AO VIVO' : m.status === 'void' ? '· SEM RESULTADO' : '· EM BREVE'}</span>
+      </div>
+      <div className="-mt-2 mb-4 flex items-center gap-1.5 text-xs font-semibold text-white/80">
+        <CalendarClock className="size-3.5 text-dim" /> {dateTime(m.beginAt)}
       </div>
       <div className="flex items-center justify-between gap-3 pr-8">
         {[A, B].map((t, i) => {
