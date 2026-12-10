@@ -22,6 +22,15 @@ export class PandaScoreError extends Error {
 }
 
 /** GET com cache em memória (ttl em segundos) */
+/**
+ * "início,fim" para range[begin_at]: dos últimos `days` dias até amanhã.
+ * Arredondado ao dia para a URL (chave do cache) não mudar a cada chamada.
+ */
+export function recentRange(days: number) {
+  const today = Math.floor(Date.now() / 864e5) * 864e5
+  return `${new Date(today - days * 864e5).toISOString()},${new Date(today + 2 * 864e5).toISOString()}`
+}
+
 export async function ps<T>(path: string, params: Record<string, string | number> = {}, ttl = 120): Promise<T> {
   const token = process.env.PANDASCORE_TOKEN
   if (!token) throw new PandaScoreError(0, 'PANDASCORE_TOKEN não configurado')

@@ -2,7 +2,7 @@ import 'server-only'
 import { demoCatalog, hash01, ratePlayer, TEAM_PALETTE, type Catalog, type Player, type Role, type Team } from '@/data/game'
 import type { MatchMeta } from '@/data/types'
 import { kvGet, kvSet } from './db'
-import { hasPandaScore, ps, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
+import { hasPandaScore, ps, recentRange, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 import { knownRole, starBoost } from './roles'
 
 /** confrontos que viram as partidas da rodada */
@@ -133,7 +133,8 @@ async function fromPandaScore(): Promise<CatalogWithPairs | null> {
   const [running, upcoming, past, tRunning, tUpcoming, tPast] = await Promise.all([
     ps<PSMatch[]>('/csgo/matches/running', { per_page: 50 }, 60),
     ps<PSMatch[]>('/csgo/matches/upcoming', { per_page: 100, sort: 'begin_at' }, 300),
-    pages<PSMatch>('/csgo/matches/past', { sort: '-begin_at' }, 3, 1800),
+    // com range: sem ele a PandaScore devolve primeiro as partidas sem begin_at (antigas)
+    pages<PSMatch>('/csgo/matches/past', { sort: '-begin_at', 'filter[forfeit]': 'false', 'range[begin_at]': recentRange(ACTIVE_DAYS) }, 3, 1800),
     ps<PSTournament[]>('/csgo/tournaments/running', { per_page: 100, 'filter[tier]': TIERS }, 900),
     ps<PSTournament[]>('/csgo/tournaments/upcoming', { per_page: 100, 'filter[tier]': TIERS }, 1800),
     pages<PSTournament>('/csgo/tournaments/past', { sort: '-begin_at', 'filter[tier]': TIERS }, 2, 3600),

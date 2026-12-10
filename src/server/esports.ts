@@ -1,7 +1,7 @@
 import 'server-only'
 import { PLAYERS, playerById, TEAMS } from '@/data/game'
 import type { EsportsFeed, EsportsMatch, EsportsMatchDetail, EsportsTeam, EsportsTournament } from '@/data/types'
-import { hasPandaScore, ps, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
+import { hasPandaScore, ps, recentRange, type PSMatch, type PSTeam, type PSTournament } from './pandascore'
 
 const mapTeam = (t: PSTeam | undefined): EsportsTeam | null => (t ? { id: t.id, name: t.name, acronym: t.acronym, logo: t.image_url } : null)
 
@@ -109,19 +109,28 @@ function demoFeed(): EsportsFeed {
   }
 }
 
+/** resultados: só partidas dos últimos dias */
+const PAST_DAYS = 14
+/** próximas: descarta "não iniciadas" com horário passado há mais disto */
+const STALE_MS = 12 * 3600_000
+
 export async function getEsports(): Promise<EsportsFeed> {
   if (!hasPandaScore()) return demoFeed()
   try {
     const [running, upcoming, past, tRunning, tUpcoming] = await Promise.all([
       ps<PSMatch[]>('/csgo/matches/running', { per_page: 20 }, 60),
       ps<PSMatch[]>('/csgo/matches/upcoming', { per_page: 30, sort: 'begin_at' }, 300),
-      // só partidas disputadas de fato: sem canceladas e sem W.O. (que vêm 0 : 0)
-      ps<PSMatch[]>('/csgo/matches/past', { per_page: 40, sort: '-begin_at', 'filter[status]': 'finished', 'filter[forfeit]': 'false' }, 600),
+      // só partidas disputadas de fato: sem canceladas e sem W.O. (que vêm 0 : 0).
+      // O período é obrigatório: no sort por data a PandaScore põe primeiro as partidas sem
+      // begin_at (antigas, de meses/anos atrás) — com o range só vêm as recentes, em ordem.
+      ps<PSMatch[]>('/csgo/matches/past', { per_page: 40, sort: '-begin_at', 'filter[status]': 'finished', 'filter[forfeit]': 'false', 'range[begin_at]': recentRange(PAST_DAYS) }, 600),
       ps<PSTournament[]>('/csgo/tournaments/running', { per_page: 50 }, 900),
       ps<PSTournament[]>('/csgo/tournaments/upcoming', { per_page: 50 }, 1800),
     ])
     const onlyTeams = (m: PSMatch) => m.opponents.length === 2 && isCS(m)
     const played = (m: PSMatch) => m.status === 'finished' && !m.forfeit && m.winner_id !== null && m.results.some((r) => r.score > 0)
+    // "não iniciada" com horário muito no passado = partida abandonada no calendário
+    const stale = (m: PSMatch) => Date.parse(m.begin_at ?? m.scheduled_at ?? '') < Date.now() - STALE_MS
     // maior premiação primeiro; sem premiação informada vai para o fim
     const tournaments = [...tRunning.filter(isCS).map((t) => mapTournament(t, 'running')), ...tUpcoming.filter(isCS).map((t) => mapTournament(t, 'upcoming'))].sort(
       (a, b) => (b.prizeUsd ?? -1) - (a.prizeUsd ?? -1),
@@ -130,8 +139,11 @@ export async function getEsports(): Promise<EsportsFeed> {
       source: 'pandascore',
       fetchedAt: Date.now(),
       running: running.filter(onlyTeams).map(mapMatch),
-      upcoming: upcoming.filter(onlyTeams).map(mapMatch),
-      past: past.filter((m) => onlyTeams(m) && played(m)).map(mapMatch),
+      upcoming: upcoming.filter((m) => onlyTeams(m) && !stale(m)).map(mapMatch),
+      past: past
+        .filter((m) => onlyTeams(m) && played(m))
+        .map(mapMatch)
+        .sort((a, b) => Date.parse(b.beginAt ?? '') - Date.parse(a.beginAt ?? '')),
       tournaments,
     }
   } catch (e) {
